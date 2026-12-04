@@ -8,6 +8,9 @@
       (square photos look best; around 1200 x 1200 px, under 500 KB)
    2. Add a line to that category's "items" list below:
         { name: "Moon Necklace", photo: "silver/moon-necklace.jpg", note: "925 sterling silver" },
+      Several photos of one piece? Use "photos" instead (the first is the cover):
+        { name: "Moon Necklace", photos: ["silver/moon-1.jpg", "silver/moon-2.jpg"] },
+      Add  featured: true  to show a piece in the "Just arrived" strip at the top.
    3. Commit / upload. The site updates in about a minute.
 
    Items with no photo show an elegant gold placeholder.
@@ -29,6 +32,25 @@ window.MARDA_SITE = {
 
 window.MARDA_CATEGORIES = [
   {
+    id: "imitation",
+    name: "Imitation Jewelry",
+    tagline: "Gold-tone statement pieces for every outfit and occasion.",
+    icon: "earring",
+    items: [
+      { name: "Woven Crescent Hoops", note: "Chunky gold-tone basket-weave half hoops", featured: true,
+        photos: ["imitation/woven-crescent-hoops-1.jpg", "imitation/woven-crescent-hoops-2.jpg", "imitation/woven-crescent-hoops-3.jpg", "imitation/woven-crescent-hoops-4.jpg", "imitation/woven-crescent-hoops-5.jpg"] },
+      { name: "Ethiopian Cross Earrings", note: "Gold-tone filigree Ethiopian cross studs", featured: true,
+        photos: ["imitation/ethiopian-cross-earrings-1.jpg", "imitation/ethiopian-cross-earrings-2.jpg"] },
+      { name: "Sunburst Dome Studs", note: "Layered gold-tone sunburst with a polished dome", featured: true,
+        photos: ["imitation/sunburst-dome-studs-1.jpg", "imitation/sunburst-dome-studs-2.jpg", "imitation/sunburst-dome-studs-3.jpg"] },
+      { name: "Hamsa Beaded Bracelet Stack", note: "Stackable beaded set with hamsa charm and tassel. Turquoise or pastel.", featured: true,
+        photos: ["imitation/hamsa-bracelet-stack-1.jpg", "imitation/hamsa-bracelet-stack-2.jpg", "imitation/hamsa-bracelet-stack-3.jpg", "imitation/hamsa-bracelet-stack-4.jpg", "imitation/hamsa-bracelet-stack-5.jpg"] },
+      { name: "Pavé Square Studs", note: "Gold-tone squares set with sparkling crystals", photo: "imitation/pave-square-studs.jpg" },
+      { name: "Open Square Crystal Studs", note: "Open-square studs edged in crystals", photo: "imitation/open-square-crystal-studs.jpg" },
+      { name: "Gold Cross Pendant", note: "Clean, polished gold-tone cross", photo: "imitation/gold-cross-pendant.jpg" }
+    ]
+  },
+  {
     id: "silver",
     name: "Silver Jewelry",
     tagline: "Necklaces, rings, bracelets and earrings in real silver.",
@@ -41,25 +63,15 @@ window.MARDA_CATEGORIES = [
     ]
   },
   {
-    id: "imitation",
-    name: "Imitation Jewelry",
-    tagline: "Statement looks for every outfit and occasion.",
-    icon: "earring",
-    items: [
-      { name: "Statement Necklaces" },
-      { name: "Hoops & Drops" },
-      { name: "Bangles" },
-      { name: "Sets" }
-    ]
-  },
-  {
     id: "umbrellas",
     name: "UV Umbrellas",
     tagline: "Sun-protective umbrellas that look as good as they work.",
     icon: "umbrella",
     items: [
-      { name: "Compact UV Umbrellas" },
-      { name: "Patterned Umbrellas" }
+      { name: "Three-Fold LED Umbrella", note: "Automatic, double-rib frame with built-in LED" },
+      { name: "Wood-Handle Automatic Umbrella", note: "Folding, windproof 8-rib frame with a J-hook handle in wood or black", featured: true,
+        photos: ["umbrellas/wood-handle-umbrella-1.jpg", "umbrellas/wood-handle-umbrella-2.jpg", "umbrellas/wood-handle-umbrella-3.jpg", "umbrellas/wood-handle-umbrella-4.jpg"] },
+      { name: "UV Gloves & Arm Sleeves", note: "Cotton sun protection for hands and arms" }
     ]
   },
   {
@@ -75,12 +87,16 @@ window.MARDA_CATEGORIES = [
   },
   {
     id: "mascara",
-    name: "Mascara & Beauty",
-    tagline: "Lash-lifting mascara and beauty essentials.",
+    name: "Beauty & Care",
+    tagline: "Mascara, concealer and little beauty helpers.",
     icon: "mascara",
     items: [
-      { name: "Volume Mascara" },
-      { name: "Lengthening Mascara" }
+      { name: "Mascara" },
+      { name: "PRO.conceal HD Concealer", note: "High-definition liquid concealer & colour corrector in many shades, 10 g", featured: true,
+        photos: ["mascara/pro-conceal-1.jpg", "mascara/pro-conceal-2.jpg", "mascara/pro-conceal-3.jpg", "mascara/pro-conceal-4.jpg"] },
+      { name: "Mini Travel Bottle Set", note: "For carrying your cosmetics on the go" },
+      { name: "Root Comb Applicator Bottle", note: "120 ml, for hair oils and treatments" },
+      { name: "2-in-1 Bath Brush & Loofah", note: "Soft bristles on one side, loofah on the other" }
     ]
   },
   {
@@ -109,8 +125,11 @@ window.MARDA_CATEGORIES = [
     tagline: "Hair clips, little gifts and everything in between.",
     icon: "bow",
     items: [
-      { name: "Hair Accessories" },
-      { name: "Little Gifts" }
+      { name: "Pom-Pom Buddy Keychains", note: "Fluffy bag charms with googly eyes and little legs, in lots of colors", featured: true,
+        photos: ["accessories/pom-pom-buddy-keychain-1.jpg", "accessories/pom-pom-buddy-keychain-2.jpg", "accessories/pom-pom-buddy-keychain-3.jpg"] },
+      { name: "Caterpillar Bag Charm", note: "Furry, funny and impossible not to smile at" },
+      { name: "Mango Plush Keychain", note: "Fruit pom-pom key chain" },
+      { name: "Hair Accessories" }
     ]
   }
 ];

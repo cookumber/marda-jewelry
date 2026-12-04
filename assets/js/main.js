@@ -26,10 +26,19 @@
     });
   }
 
+  function pics(item) {
+    if (!item) return [];
+    if (item.photos && item.photos.length) return item.photos;
+    return item.photo ? [item.photo] : [];
+  }
+
+  function img(src, alt, eager) {
+    return '<img src="assets/img/products/' + esc(src) + '" alt="' + esc(alt) + '" ' + (eager ? "" : 'loading="lazy" ') + 'decoding="async">';
+  }
+
   function media(cat, item, eager) {
-    if (item && item.photo) {
-      return '<img src="assets/img/products/' + esc(item.photo) + '" alt="' + esc(item.name) + '" ' + (eager ? "" : 'loading="lazy" ') + 'decoding="async">';
-    }
+    var p = pics(item);
+    if (p.length) return img(p[0], item.name, eager);
     return '<div class="ph">' + icon(cat.icon) + '<span class="ph__label">Photo coming soon</span></div>';
   }
 
@@ -82,7 +91,7 @@
   /* ---------- Category cards ---------- */
   var catsEl = document.getElementById("cats");
   catsEl.innerHTML = CATS.map(function (c) {
-    var cover = c.items.filter(function (i) { return i.photo; })[0];
+    var cover = c.items.filter(function (i) { return pics(i).length; })[0];
     return '<a class="cat" role="listitem" href="#gallery" data-filter="' + esc(c.id) + '">' +
       '<div class="cat__media">' + media(c, cover) + '</div>' +
       '<div class="cat__body"><h3>' + esc(c.name) + '</h3><p>' + esc(c.tagline) + '</p></div>' +
@@ -96,6 +105,21 @@
   CATS.forEach(function (c) {
     c.items.forEach(function (it) { all.push({ cat: c, item: it }); });
   });
+  // Pieces with photos first, keeping the order from products.js otherwise
+  all = all.filter(function (x) { return pics(x.item).length; })
+    .concat(all.filter(function (x) { return !pics(x.item).length; }));
+
+  /* ---------- Just arrived strip ---------- */
+  var featured = all.filter(function (x) { return x.item.featured && pics(x.item).length; });
+  var featEl = document.getElementById("featured");
+  if (featEl && featured.length) {
+    featEl.querySelector(".strip").innerHTML = featured.map(function (x) {
+      return '<button type="button" class="strip__item" data-idx="' + all.indexOf(x) + '">' +
+        media(x.cat, x.item) +
+        '<span class="strip__cap"><span class="piece__cat">' + esc(x.cat.name) + '</span>' + esc(x.item.name) + '</span></button>';
+    }).join("");
+    featEl.hidden = false;
+  }
 
   chipsEl.innerHTML = '<button type="button" class="chip is-active" role="tab" aria-selected="true" data-chip="all">All</button>' +
     CATS.map(function (c) {
@@ -107,7 +131,8 @@
     gridEl.innerHTML = list.map(function (x) {
       var idx = all.indexOf(x);
       return '<button type="button" class="piece" data-idx="' + idx + '">' +
-        '<div class="piece__media">' + media(x.cat, x.item) + '</div>' +
+        '<div class="piece__media">' + media(x.cat, x.item) +
+        (pics(x.item).length > 1 ? '<span class="piece__count">' + pics(x.item).length + ' photos</span>' : '') + '</div>' +
         '<div class="piece__body"><span class="piece__cat">' + esc(x.cat.name) + '</span>' +
         '<span class="piece__name">' + esc(x.item.name) + '</span></div>' +
         '</button>';
@@ -134,15 +159,28 @@
 
   /* ---------- Viewer ---------- */
   var viewer = document.getElementById("viewer");
-  gridEl.addEventListener("click", function (e) {
+  function openViewer(e) {
     var b = e.target.closest("[data-idx]");
     if (!b) return;
     var x = all[+b.getAttribute("data-idx")];
-    document.getElementById("viewer-media").innerHTML = media(x.cat, x.item, true);
+    var p = pics(x.item);
+    document.getElementById("viewer-media").innerHTML = '<div class="viewer__main">' + media(x.cat, x.item, true) + '</div>' +
+      (p.length > 1 ? '<div class="viewer__thumbs">' + p.map(function (src, i) {
+        return '<button type="button" class="viewer__thumb' + (i ? '' : ' is-active') + '" data-src="' + esc(src) + '" aria-label="Photo ' + (i + 1) + '">' + img(src, "", true) + '</button>';
+      }).join("") + '</div>' : '');
     document.getElementById("viewer-cat").textContent = x.cat.name;
     document.getElementById("viewer-title").textContent = x.item.name;
     document.getElementById("viewer-note").textContent = x.item.note || x.cat.tagline;
     if (viewer.showModal) viewer.showModal(); else viewer.setAttribute("open", "");
+  }
+  gridEl.addEventListener("click", openViewer);
+  if (featEl) featEl.addEventListener("click", openViewer);
+  document.getElementById("viewer-media").addEventListener("click", function (e) {
+    var t = e.target.closest("[data-src]");
+    if (!t) return;
+    var main = this.querySelector(".viewer__main img");
+    if (main) main.src = "assets/img/products/" + t.getAttribute("data-src");
+    $all(".viewer__thumb").forEach(function (b) { b.classList.toggle("is-active", b === t); });
   });
   viewer.addEventListener("click", function (e) {
     if (e.target === viewer || e.target.closest("[data-close]")) viewer.close ? viewer.close() : viewer.removeAttribute("open");
