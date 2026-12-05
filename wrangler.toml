@@ -2,6 +2,9 @@
 name = "marda-club"
 main = "members/src/index.js"
 compatibility_date = "2025-10-01"
+workers_dev = true
+keep_vars = true
+routes = [{ pattern = "club.mardajewelry.com", custom_domain = true }]
 
 [assets]
 directory = "./members/public"
