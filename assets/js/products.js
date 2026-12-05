@@ -21,9 +21,9 @@ window.MARDA_SITE = {
   phone: "+251911101071",          // used for tap-to-call
   phoneDisplay: "+251 911 101 071",
   whatsapp: "",                     // e.g. "251911101071" (no +). Leave "" to hide.
-  telegram: "",                     // e.g. "mardajewelry". Leave "" to hide.
-  instagram: "",                    // e.g. "mardajewelry" (handle without @). Leave "" to show "coming soon".
-  tiktok: "",                       // e.g. "mardajewelry" (handle without @)
+  telegram: "mardajewelry",                     // e.g. "mardajewelry". Leave "" to hide.
+  instagram: "marda.jewelry",                    // e.g. "mardajewelry" (handle without @). Leave "" to show "coming soon".
+  tiktok: "marda.jewelry.co",                       // e.g. "mardajewelry" (handle without @)
   address: "Mulugeta Zeleke Building, Ground Floor",
   area: "Megenagna, Addis Ababa",
   mapQuery: "Mulugeta Zeleke Building, Megenagna, Addis Ababa",
