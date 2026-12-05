@@ -193,9 +193,11 @@ async function photo(s, key, env) {
   if (!p || (TIER_RANK[p.min_tier] || 1) > (TIER_RANK[s.tier] || 1)) return json({ error: "not found" }, 404);
 
   // Scraper alert: too many photo views in 10 minutes pauses the account and tells the owner.
+  // The owner's own account is never counted.
   const t = now();
-  await env.DB.prepare("INSERT INTO views (user_id, ts) VALUES (?, ?)").bind(s.id, t).run();
-  const { n } = await env.DB.prepare("SELECT COUNT(*) n FROM views WHERE user_id = ? AND ts > ?").bind(s.id, t - 600).first();
+  if (!isAdmin(env, s.tg_id)) await env.DB.prepare("INSERT INTO views (user_id, ts) VALUES (?, ?)").bind(s.id, t).run();
+  const { n } = isAdmin(env, s.tg_id) ? { n: 0 }
+    : await env.DB.prepare("SELECT COUNT(*) n FROM views WHERE user_id = ? AND ts > ?").bind(s.id, t - 600).first();
   if (n > parseInt(env.SCRAPE_LIMIT || "120", 10)) {
     await env.DB.prepare("UPDATE users SET status = 'paused' WHERE id = ?").bind(s.id).run();
     await tg(env, "sendMessage", {
@@ -560,7 +562,11 @@ async function onButton(q, env) {
       result = `❌ ${who(u)} rejected`;
     } else {
       const tier = action === "vip" ? "vip" : u.tier;
-      await env.DB.prepare("UPDATE users SET status = 'approved', tier = ? WHERE id = ?").bind(tier, u.id).run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE users SET status = 'approved', tier = ? WHERE id = ?").bind(tier, u.id),
+        // Fresh start for the scraper counter, so an unpaused member isn't paused again right away.
+        env.DB.prepare("DELETE FROM views WHERE user_id = ?").bind(u.id),
+      ]);
       result = `✅ ${who(u)} approved${tier === "vip" ? " as VIP" : ""}`;
       await tg(env, "sendMessage", { chat_id: u.tg_id, text: "You're approved! Open the Marda app to see the collection ✦" });
     }
