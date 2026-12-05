@@ -38,3 +38,13 @@ Price and `vip` are optional. To give a piece several photos, select them togeth
 - You get the screenshot in Telegram with **Confirm payment / Reject**. Always check the transaction in your own Telebirr or bank app first.
 - Confirmed items are held for `HOLD_DAYS` (7). The bot reminds you each morning about holds that ran out, with **Collected / Release item** buttons. Collected lowers the stock by one.
 - Stock: add `| stock 5` to a caption (default 1). `/stock 12 5` sets it, `/sold 12` records a sale at the stand, `/list` shows what's free.
+
+## Second manager
+
+The owner (ADMIN_CHAT_ID) can add helpers who get every alert and can use every bot command:
+
+1. The helper opens @MardaJewelryBot, taps Start and shares their phone number.
+2. The owner sends `/addadmin +2519XXXXXXXX`.
+
+`/admins` lists managers, `/removeadmin +2519XXXXXXXX` removes one. Only the owner can add or remove.
+When one manager taps a button, the others get a short note saying who did what.

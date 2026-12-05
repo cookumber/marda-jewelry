@@ -49,8 +49,7 @@ export default {
        WHERE r.status = 'confirmed' AND r.hold_until < ?`
     ).bind(now()).all();
     for (const r of results) {
-      await tg(env, "sendMessage", {
-        chat_id: env.ADMIN_CHAT_ID,
+      await notifyAdmins(env, {
         text: `⏰ Hold ended: ${r.pname} for ${who(r)}. Did they collect it?`,
         reply_markup: resButtons(r.id, "confirmed"),
       });
@@ -136,8 +135,7 @@ async function ensureDevice(env, user, deviceId) {
   await env.DB.prepare("INSERT INTO devices (id, user_id, approved, created_at) VALUES (?, ?, ?, ?)")
     .bind(deviceId, user.id, ok, now()).run();
   if (!ok && user.status === "approved") {
-    await tg(env, "sendMessage", {
-      chat_id: env.ADMIN_CHAT_ID,
+    await notifyAdmins(env, {
       text: `📱 ${who(user)} wants to use a new device (they already have ${n}).`,
       reply_markup: { inline_keyboard: [[
         { text: "Allow device", callback_data: `d:${deviceId}:ok` },
@@ -195,13 +193,13 @@ async function photo(s, key, env) {
   // Scraper alert: too many photo views in 10 minutes pauses the account and tells the owner.
   // The owner's own account is never counted.
   const t = now();
-  if (!isAdmin(env, s.tg_id)) await env.DB.prepare("INSERT INTO views (user_id, ts) VALUES (?, ?)").bind(s.id, t).run();
-  const { n } = isAdmin(env, s.tg_id) ? { n: 0 }
+  const manager = await isAdmin(env, s.tg_id);
+  if (!manager) await env.DB.prepare("INSERT INTO views (user_id, ts) VALUES (?, ?)").bind(s.id, t).run();
+  const { n } = manager ? { n: 0 }
     : await env.DB.prepare("SELECT COUNT(*) n FROM views WHERE user_id = ? AND ts > ?").bind(s.id, t - 600).first();
   if (n > parseInt(env.SCRAPE_LIMIT || "120", 10)) {
     await env.DB.prepare("UPDATE users SET status = 'paused' WHERE id = ?").bind(s.id).run();
-    await tg(env, "sendMessage", {
-      chat_id: env.ADMIN_CHAT_ID,
+    await notifyAdmins(env, {
       text: `🚨 Scraper alert: ${who(s)} opened ${n} photos in 10 minutes. The account is paused.`,
       reply_markup: { inline_keyboard: [[
         { text: "Unpause", callback_data: `u:${s.id}:approve` },
@@ -230,7 +228,31 @@ async function tg(env, method, body) {
 }
 
 const who = (u) => `${u.name || "Customer"} (${u.phone || "no phone"})`;
-const isAdmin = (env, id) => String(id) === String(env.ADMIN_CHAT_ID);
+const isOwner = (env, id) => String(id) === String(env.ADMIN_CHAT_ID);
+
+/* Managers: the owner (ADMIN_CHAT_ID) plus anyone the owner adds with /addadmin. */
+let adminTableReady = false;
+async function ensureAdminTable(env) {
+  if (adminTableReady) return;
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS admins (tg_id INTEGER PRIMARY KEY, name TEXT, phone TEXT, added_at INTEGER)").run();
+  adminTableReady = true;
+}
+async function adminIds(env) {
+  await ensureAdminTable(env);
+  const { results } = await env.DB.prepare("SELECT tg_id FROM admins").all();
+  return [String(env.ADMIN_CHAT_ID), ...results.map((r) => String(r.tg_id)).filter((id) => id !== String(env.ADMIN_CHAT_ID))];
+}
+async function isAdmin(env, id) {
+  if (isOwner(env, id)) return true;
+  return (await adminIds(env)).includes(String(id));
+}
+/* Send the same alert to every manager. skip = the manager who just acted. */
+async function notifyAdmins(env, body, skip) {
+  for (const id of await adminIds(env)) {
+    if (skip && String(skip) === id) continue;
+    await tg(env, "sendMessage", { ...body, chat_id: id });
+  }
+}
 
 async function setup(url, env) {
   if (url.searchParams.get("key") !== env.WEBHOOK_SECRET) return json({ error: "key" }, 403);
@@ -280,8 +302,7 @@ async function onMessage(m, env) {
     const dev = t ? await ensureDevice(env, u, t.device_id) : "none";
 
     if (u.status === "pending") {
-      await tg(env, "sendMessage", {
-        chat_id: env.ADMIN_CHAT_ID,
+      await notifyAdmins(env, {
         text: `✨ New sign-up: ${who(u)}${m.from.username ? " @" + m.from.username : ""}`,
         reply_markup: { inline_keyboard: [[
           { text: "Approve", callback_data: `u:${u.id}:approve` },
@@ -298,14 +319,41 @@ async function onMessage(m, env) {
     return tg(env, "sendMessage", { chat_id: chat, text: msg, reply_markup: { remove_keyboard: true } });
   }
 
-  if (!isAdmin(env, chat)) return;
+  if (!(await isAdmin(env, m.from.id)) || m.chat.type !== "private") return;
 
-  /* Owner commands */
+  /* Owner-only: managing managers */
+  let mm;
+  if ((mm = text.match(/^\/(addadmin|removeadmin) (\+?\d+)/)) || text === "/admins") {
+    if (!isOwner(env, m.from.id)) return tg(env, "sendMessage", { chat_id: chat, text: "Only the owner can change managers." });
+    await ensureAdminTable(env);
+    if (text === "/admins") {
+      const { results } = await env.DB.prepare("SELECT name, phone FROM admins ORDER BY added_at").all();
+      return tg(env, "sendMessage", { chat_id: chat, text: "Managers:\n• You (owner)" + results.map((r) => `\n• ${who(r)}`).join("") });
+    }
+    const phone = "+" + mm[2].replace(/^\+/, "");
+    if (mm[1] === "removeadmin") {
+      const a = await env.DB.prepare("SELECT * FROM admins WHERE phone = ?").bind(phone).first();
+      if (!a) return tg(env, "sendMessage", { chat_id: chat, text: `${phone} isn't a manager.` });
+      await env.DB.prepare("DELETE FROM admins WHERE tg_id = ?").bind(a.tg_id).run();
+      await tg(env, "sendMessage", { chat_id: a.tg_id, text: "You're no longer a Marda manager." });
+      return tg(env, "sendMessage", { chat_id: chat, text: `${who(a)} is no longer a manager.` });
+    }
+    const u = await env.DB.prepare("SELECT * FROM users WHERE phone = ?").bind(phone).first();
+    if (!u) return tg(env, "sendMessage", { chat_id: chat, text: `I don't know ${phone} yet. Ask them to open @${env.BOT_USERNAME || "MardaJewelryBot"}, tap Start and share their phone number, then try again.` });
+    await env.DB.prepare("INSERT INTO admins (tg_id, name, phone, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(tg_id) DO NOTHING")
+      .bind(u.tg_id, u.name, u.phone, now()).run();
+    await env.DB.prepare("UPDATE users SET status = 'approved', tier = 'vip' WHERE id = ?").bind(u.id).run();
+    await tg(env, "sendMessage", { chat_id: u.tg_id, text: "✦ You're now a Marda manager. You'll get sign-ups, reservations and alerts here, and you can add pieces. Send /help to see what you can do." });
+    return tg(env, "sendMessage", { chat_id: chat, text: `${who(u)} is now a manager. They'll get every alert you get.` });
+  }
+
+  /* Manager commands */
   if (m.photo) return addProduct(m, env);
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
       "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n\n" +
-      "/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" });
+      "/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
   if (text === "/list") {
     await ensureReservationTables(env);
@@ -313,7 +361,6 @@ async function onMessage(m, env) {
     const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock FROM products ORDER BY id DESC LIMIT 30").all();
     return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
   }
-  let mm;
   if ((mm = text.match(/^\/(hide|show) (\d+)/))) {
     await env.DB.prepare("UPDATE products SET hidden = ? WHERE id = ?").bind(mm[1] === "hide" ? 1 : 0, +mm[2]).run();
     return tg(env, "sendMessage", { chat_id: chat, text: `#${mm[2]} is now ${mm[1] === "hide" ? "hidden" : "visible"}.` });
@@ -507,12 +554,14 @@ async function reserve(s, req, env) {
   if (env.TG_LOG) {
     console.log("TG sendPhoto", caption);
   } else {
-    const fd = new FormData();
-    fd.append("chat_id", String(env.ADMIN_CHAT_ID));
-    fd.append("caption", caption);
-    fd.append("reply_markup", JSON.stringify(resButtons(r.id, "pending")));
-    fd.append("photo", new Blob([buf], { type: file.type || "image/jpeg" }), "proof.jpg");
-    await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: fd });
+    for (const id of await adminIds(env)) {
+      const fd = new FormData();
+      fd.append("chat_id", id);
+      fd.append("caption", caption);
+      fd.append("reply_markup", JSON.stringify(resButtons(r.id, "pending")));
+      fd.append("photo", new Blob([buf], { type: file.type || "image/jpeg" }), "proof.jpg");
+      await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: fd });
+    }
   }
   return json({ ok: true, id: r.id });
 }
@@ -532,6 +581,7 @@ async function onReservationButton(q, env, id, action) {
     const date = new Date(until * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "Africa/Addis_Ababa" });
     await tg(env, "sendMessage", { chat_id: r.tg_id, text: `✦ Payment confirmed! ${r.pname} is held for you until ${date}. See you at the stand in Megenagna.` });
     await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: resButtons(r.id, "confirmed") });
+    await notifyAdmins(env, { text: `${q.from.first_name || "A manager"}: confirmed payment for #${r.id} ${r.pname} (${who(r)}). Held until ${date}.` }, q.from.id);
     return null;
   }
   const map = { no: "rejected", done: "collected", rel: "released" };
@@ -547,9 +597,12 @@ async function onReservationButton(q, env, id, action) {
 }
 
 async function onButton(q, env) {
-  if (!isAdmin(env, q.from.id)) return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Not allowed" });
+  if (!(await isAdmin(env, q.from.id))) return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Not allowed" });
   const [kind, id, action] = q.data.split(":");
   let result = "";
+  const by = q.from.first_name || "A manager";
+  // Let the other managers know what was done, so nobody handles it twice.
+  const tellOthers = (msg) => notifyAdmins(env, { text: `${by}: ${msg}` }, q.from.id);
 
   if (kind === "u") {
     const u = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(+id).first();
@@ -560,6 +613,8 @@ async function onButton(q, env) {
         env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(u.id),
       ]);
       result = `❌ ${who(u)} rejected`;
+    } else if (u.status === "approved" && (action !== "vip" || u.tier === "vip")) {
+      result = `${who(u)} was already approved`;
     } else {
       const tier = action === "vip" ? "vip" : u.tier;
       await env.DB.batch([
@@ -576,6 +631,7 @@ async function onButton(q, env) {
     const msg = await onReservationButton(q, env, id, action);
     await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Done" });
     if (msg) {
+      if (!msg.includes("was already")) await tellOthers(msg);
       const edit = q.message.photo ? "editMessageCaption" : "editMessageText";
       const field = q.message.photo ? "caption" : "text";
       return tg(env, edit, { chat_id: q.message.chat.id, message_id: q.message.message_id, [field]: msg });
@@ -603,5 +659,6 @@ async function onButton(q, env) {
   }
 
   await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Done" });
+  if (result && !result.includes("was already")) await tellOthers(result);
   return tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: result });
 }
