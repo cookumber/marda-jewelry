@@ -95,10 +95,12 @@
         '<canvas class="card__img" data-key="' + esc(i.photo_key) + '"></canvas>' +
         (i.min_tier === "vip" ? '<span class="badge badge--card">VIP</span>' : "") +
         (i.my_reservation ? '<span class="tag tag--mine">' + (i.my_reservation.status === "confirmed" ? "Held for you" : "Awaiting confirmation") + "</span>"
-          : i.reserved ? '<span class="tag">Sold out</span>' : (i.available === 1 ? '<span class="tag">Last one</span>' : "")) +
+          : "") +
         ((i.photos || []).length > 1 ? '<span class="count">' + i.photos.length + " photos</span>" : "") +
         '<span class="card__name">' + esc(i.name) + "</span>" +
         (i.price ? '<span class="card__price">' + esc(i.price) + "</span>" : "") +
+        '<span class="card__stock' + (i.reserved ? " is-out" : i.available <= 3 ? " is-low" : "") + '">' +
+          (i.reserved ? "Sold out" : i.available === 1 ? "Last one" : i.available <= 3 ? "Only " + i.available + " left" : "In stock") + "</span>" +
         "</button>";
     }).join("");
     lazy();

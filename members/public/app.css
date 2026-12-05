@@ -75,3 +75,7 @@ button { font: inherit; color: inherit; }
 .res-error { margin: 0; color: #f2a29a; font-size: 14px; }
 .res-form .small { text-align: center; margin: 0 auto; }
 .btn[disabled] { opacity: .6; }
+.card__stock { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; padding: 6px 12px 0; color: #8fb996; }
+.card__stock::before { content: "● "; font-size: 9px; }
+.card__stock.is-low { color: var(--gold-light); }
+.card__stock.is-out { color: var(--muted); }
