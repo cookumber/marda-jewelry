@@ -1,10 +1,10 @@
-# Marda Club: members-only collection, runs on Cloudflare's free plan.
+# Marda Club: members-only collection, runs on Cloudflare free plan. Code lives in members/.
 name = "marda-club"
-main = "src/index.js"
+main = "members/src/index.js"
 compatibility_date = "2025-10-01"
 
 [assets]
-directory = "./public"
+directory = "./members/public"
 
 [[d1_databases]]
 binding = "DB"
