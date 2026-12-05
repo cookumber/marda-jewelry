@@ -93,6 +93,7 @@
       return '<button type="button" class="card" data-id="' + i.id + '">' +
         '<canvas class="card__img" data-key="' + esc(i.photo_key) + '"></canvas>' +
         (i.min_tier === "vip" ? '<span class="badge badge--card">VIP</span>' : "") +
+        ((i.photos || []).length > 1 ? '<span class="count">' + i.photos.length + " photos</span>" : "") +
         '<span class="card__name">' + esc(i.name) + "</span>" +
         (i.price ? '<span class="card__price">' + esc(i.price) + "</span>" : "") +
         "</button>";
@@ -179,7 +180,17 @@
     $("v-price").textContent = it.price || "";
     $("v-note").textContent = it.note || "Visit our stand in Megenagna to try it on.";
     var cv = $("viewer-canvas"); cv.width = cv.height = 1;
-    getImage(it.photo_key).then(function (bmp) { draw(cv, bmp, false); }).catch(function () {});
+    var keys = it.photos && it.photos.length ? it.photos : [it.photo_key];
+    function showKey(k) { getImage(k).then(function (bmp) { draw(cv, bmp, false); }).catch(function () {}); }
+    showKey(keys[0]);
+    $("v-thumbs").innerHTML = keys.length > 1 ? keys.map(function (k, n) {
+      return '<button type="button" class="thumb' + (n ? "" : " is-on") + '" data-k="' + esc(k) + '">' + (n + 1) + "</button>";
+    }).join("") : "";
+    $("v-thumbs").onclick = function (e) {
+      var t = e.target.closest("[data-k]"); if (!t) return;
+      Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle("is-on", x === t); });
+      showKey(t.getAttribute("data-k"));
+    };
     $("viewer").showModal();
   });
   $("viewer").addEventListener("click", function (e) {

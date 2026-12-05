@@ -56,3 +56,8 @@ button { font: inherit; color: inherit; }
 .eyebrow { margin: 0; font-size: 11px; letter-spacing: .3em; text-transform: uppercase; color: var(--gold); }
 .price { margin: 0; font-size: 18px; color: var(--gold); }
 .muted { margin: 0; color: var(--muted); }
+.count { position: absolute; top: 8px; right: 8px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: rgba(10,9,8,.72); color: var(--gold-light); border: 1px solid var(--line); }
+.thumbs { display: flex; gap: 8px; justify-content: center; padding: 10px; background: var(--ink); }
+.thumbs:empty { display: none; }
+.thumb { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; font-size: 13px; }
+.thumb.is-on { background: var(--gold-grad); color: #1a140b; border-color: transparent; font-weight: 500; }

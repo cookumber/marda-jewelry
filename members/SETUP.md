@@ -15,7 +15,7 @@ Send a photo to the bot with a caption:
 
     Woven Crescent Hoops | Fashion Jewelry | 850 Birr | vip
 
-Price and `vip` are optional. Other commands: `/list`, `/hide 12`, `/show 12`, `/pending`, `/vip +2519…`, `/help`.
+Price and `vip` are optional. To give a piece several photos, select them together in Telegram (an album) and add the caption once. Other commands: `/list`, `/hide 12`, `/show 12`, `/pending`, `/vip +2519…`, `/help`.
 
 ## One-time setup (about 15 minutes)
 1. **Telegram bot:** in Telegram, message **@BotFather**, send `/newbot`, name it (e.g. *Marda Club*, username `MardaClubBot`). Keep the token it gives you private.

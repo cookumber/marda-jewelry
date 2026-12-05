@@ -138,11 +138,28 @@ async function catalog(s, env) {
     "SELECT id, name, category, price, note, min_tier, photo_key, created_at FROM products WHERE hidden = 0 ORDER BY id DESC"
   ).all();
   const items = results.filter((r) => (TIER_RANK[r.min_tier] || 1) <= rank);
+  await ensureAlbumTables(env);
+  const { results: extra } = await env.DB.prepare(
+    "SELECT a.product_id, p.photo_key FROM product_albums a JOIN album_photos p ON p.media_group = a.media_group ORDER BY p.created_at"
+  ).all();
+  const byId = {};
+  for (const e of extra) (byId[e.product_id] = byId[e.product_id] || []).push(e.photo_key);
+  for (const it of items) {
+    it.photos = [it.photo_key].concat((byId[it.id] || []).filter((k) => k !== it.photo_key));
+  }
   return json({ me: { name: s.name, phone: s.phone, tier: s.tier }, items });
 }
 
 async function photo(s, key, env) {
-  const p = await env.DB.prepare("SELECT min_tier FROM products WHERE photo_key = ? AND hidden = 0").bind(key).first();
+  await ensureAlbumTables(env);
+  const p = await env.DB.prepare(
+    `SELECT min_tier FROM products WHERE photo_key = ? AND hidden = 0
+     UNION ALL
+     SELECT pr.min_tier FROM album_photos ap
+       JOIN product_albums pa ON pa.media_group = ap.media_group
+       JOIN products pr ON pr.id = pa.product_id AND pr.hidden = 0
+     WHERE ap.photo_key = ? LIMIT 1`
+  ).bind(key, key).first();
   if (!p || (TIER_RANK[p.min_tier] || 1) > (TIER_RANK[s.tier] || 1)) return json({ error: "not found" }, 404);
 
   // Scraper alert: too many photo views in 10 minutes pauses the account and tells the owner.
@@ -255,7 +272,7 @@ async function onMessage(m, env) {
   if (m.photo) return addProduct(m, env);
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
-      "Add a piece: send a photo with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | vip\n(price and vip are optional)\n\n" +
+      "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | vip\n(price and vip are optional; put the caption on one photo of the album)\n\n" +
       "/list  latest pieces\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" });
   }
   if (text === "/list") {
@@ -285,21 +302,54 @@ async function onMessage(m, env) {
   }
 }
 
-async function addProduct(m, env) {
-  const parts = (m.caption || "").split("|").map((x) => x.trim());
-  if (!parts[0]) return tg(env, "sendMessage", { chat_id: m.chat.id, text: "Add a caption: Name | Category | Price | vip" });
-  const vip = parts.some((x) => x.toLowerCase() === "vip");
-  const rest = parts.filter((x) => x.toLowerCase() !== "vip");
+/* Extra photos (Telegram albums) live in their own tables, created on first use. */
+let albumTablesReady = false;
+async function ensureAlbumTables(env) {
+  if (albumTablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS album_photos (media_group TEXT NOT NULL, photo_key TEXT NOT NULL, created_at INTEGER NOT NULL)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS album_photos_group ON album_photos (media_group)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS product_albums (media_group TEXT PRIMARY KEY, product_id INTEGER NOT NULL)"),
+  ]);
+  albumTablesReady = true;
+}
+
+async function savePhoto(m, env) {
+  if (env.TG_LOG) { // local testing only: reuse a stored test photo
+    const key = "p/" + rid(10) + ".jpg";
+    await env.PHOTOS.put(key, await env.PHOTOS.get("p/test.jpg", "arrayBuffer"));
+    return key;
+  }
   const best = m.photo[m.photo.length - 1];
   const f = await tg(env, "getFile", { file_id: best.file_id });
-  if (!f.ok) return tg(env, "sendMessage", { chat_id: m.chat.id, text: "Couldn't read that photo, please try again." });
+  if (!f.ok) return null;
   const img = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${f.result.file_path}`);
   const key = "p/" + rid(10) + ".jpg";
   await env.PHOTOS.put(key, await img.arrayBuffer());
+  return key;
+}
+
+async function addProduct(m, env) {
+  const group = m.media_group_id ? String(m.media_group_id) : null;
+  const parts = (m.caption || "").split("|").map((x) => x.trim());
+  if (!parts[0] && !group) return tg(env, "sendMessage", { chat_id: m.chat.id, text: "Add a caption: Name | Category | Price | vip" });
+
+  const key = await savePhoto(m, env);
+  if (!key) return tg(env, "sendMessage", { chat_id: m.chat.id, text: "Couldn't read that photo, please try again." });
+
+  if (group) {
+    await ensureAlbumTables(env);
+    await env.DB.prepare("INSERT INTO album_photos (media_group, photo_key, created_at) VALUES (?, ?, ?)").bind(group, key, now()).run();
+    if (!parts[0]) return; // the album's captioned photo creates the piece
+  }
+
+  const vip = parts.some((x) => x.toLowerCase() === "vip");
+  const rest = parts.filter((x) => x.toLowerCase() !== "vip");
   const r = await env.DB.prepare(
     "INSERT INTO products (name, category, price, min_tier, photo_key, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
   ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, now()).first();
-  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]}${vip ? " (VIP only)" : ""} ✦` });
+  if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
+  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]}${vip ? " (VIP only)" : ""}${group ? " with all album photos" : ""} ✦` });
 }
 
 async function onButton(q, env) {
