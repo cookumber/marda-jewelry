@@ -133,14 +133,18 @@
     c.save();
     c.translate(canvas.width / 2, canvas.height / 2);
     c.rotate(-Math.PI / 6);
-    var fs = Math.max(12, canvas.width / 22);
+    var fs = Math.max(13, canvas.width / 20);
     c.font = "500 " + fs + "px Jost, sans-serif";
-    c.fillStyle = "rgba(255,255,255,0.22)";
-    c.strokeStyle = "rgba(0,0,0,0.10)";
     c.textAlign = "center";
-    var step = fs * 4.2;
+    c.lineJoin = "round";
+    c.lineWidth = Math.max(2, fs / 7);
+    c.strokeStyle = "rgba(0,0,0,0.28)";
+    c.fillStyle = "rgba(255,255,255,0.42)";
+    var step = fs * 3.6;
+    var gap = c.measureText(mark).width + fs * 2.5;
     for (var y = -canvas.height; y < canvas.height; y += step) {
-      for (var x = -canvas.width; x < canvas.width; x += c.measureText(mark).width + fs * 3) {
+      var off = (Math.round(y / step) % 2) * gap / 2;
+      for (var x = -canvas.width - off; x < canvas.width; x += gap) {
         c.strokeText(mark, x, y); c.fillText(mark, x, y);
       }
     }
