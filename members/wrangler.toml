@@ -17,7 +17,7 @@ binding = "PHOTOS"
 id = "REPLACE_WITH_KV_ID"
 
 [vars]
-BOT_USERNAME = "REPLACE_WITH_BOT_USERNAME"   # e.g. MardaClubBot (without @)
+BOT_USERNAME = "MardaJewelryBot"   # e.g. MardaClubBot (without @)
 SCRAPE_LIMIT = "120"                          # photo views allowed per 10 minutes before an account is paused
 MAX_DEVICES = "2"
 
