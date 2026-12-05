@@ -47,3 +47,5 @@ In Namecheap: Domain List → mardajewelry.com → Manage → Advanced DNS. Remo
 | CNAME | www  | `cookumber.github.io.` |
 
 Then in the repository's Settings → Pages, confirm the custom domain is `mardajewelry.com` and tick **Enforce HTTPS** once it becomes available.
+
+> After editing `products.js`, `main.js` or `style.css`, bump the `?v=` number on those links in `index.html` so visitors get the new version right away instead of a cached copy.
