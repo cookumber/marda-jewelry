@@ -122,6 +122,9 @@
     return cache[key];
   }
 
+  // Set to true to put the viewer's phone number across every photo.
+  var WATERMARK = false;
+
   function draw(canvas, bmp, square) {
     var w = bmp.width, h = bmp.height, sx = 0, sy = 0;
     if (square) { var s = Math.min(w, h); sx = (w - s) / 2; sy = (h - s) / 2; w = h = s; }
@@ -129,6 +132,7 @@
     canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
     var c = canvas.getContext("2d");
     c.drawImage(bmp, sx, sy, w, h, 0, 0, canvas.width, canvas.height);
+    if (!WATERMARK) return;
     var mark = "MARDA · " + (me && me.phone ? me.phone : "");
     c.save();
     c.translate(canvas.width / 2, canvas.height / 2);
