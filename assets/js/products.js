@@ -27,6 +27,7 @@ window.MARDA_SITE = {
   address: "Mulugeta Zeleke Building, Ground Floor",
   area: "Megenagna, Addis Ababa",
   mapQuery: "Mulugeta Zeleke Building, Megenagna, Addis Ababa",
+  membersUrl: "https://marda-club.cookumber.workers.dev/", // Marda Club. Switch to "https://club.mardajewelry.com/" once that address works.
   hours: ""                         // e.g. "Mon – Sat · 9:00 AM – 8:00 PM". Leave "" to hide.
 };
 

@@ -86,6 +86,8 @@
   social("instagram", "https://instagram.com/", "Instagram");
   social("tiktok", "https://www.tiktok.com/@", "TikTok");
 
+  if (SITE.membersUrl) $all("[data-members]").forEach(function (a) { a.href = SITE.membersUrl; });
+
   document.getElementById("year").textContent = new Date().getFullYear();
 
   /* ---------- Category cards ---------- */
