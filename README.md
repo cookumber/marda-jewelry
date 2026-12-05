@@ -25,7 +25,7 @@ The first item with a photo in each category automatically becomes that category
 
 You can do all of this in the browser on github.com: open the folder, click **Add file → Upload files**, then edit `products.js` with the pencil icon.
 
-Category folders: `silver`, `imitation`, `umbrellas`, `perfumes`, `mascara`, `scarves`, `bandanas`, `accessories`.
+Category folders: `silver`, `imitation` (Fashion Jewelry), `umbrellas`, `perfumes`, `mascara`, `scarves`, `bandanas`, `accessories`.
 
 ## Preview locally
 

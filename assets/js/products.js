@@ -33,7 +33,7 @@ window.MARDA_SITE = {
 window.MARDA_CATEGORIES = [
   {
     id: "imitation",
-    name: "Imitation Jewelry",
+    name: "Fashion Jewelry",
     tagline: "Gold-tone statement pieces for every outfit and occasion.",
     icon: "earring",
     items: [
