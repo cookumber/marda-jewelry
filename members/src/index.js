@@ -18,7 +18,7 @@ const TIER_RANK = { customer: 1, vip: 2 };
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    const p = url.pathname;
+    const p = url.pathname.replace(/\/{2,}/g, "/");
     try {
       if (p === "/tg/" + env.WEBHOOK_SECRET && req.method === "POST") return telegram(await req.json(), env);
       if (p === "/setup") return setup(url, env);
