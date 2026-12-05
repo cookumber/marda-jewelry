@@ -32,3 +32,9 @@ Price and `vip` are optional. To give a piece several photos, select them togeth
     npx wrangler d1 execute marda-club --local --file=schema.sql
     npx wrangler dev
 `.dev.vars` with `TG_LOG=1` logs bot messages instead of sending them.
+
+## Reservations and stock
+- Members tap **Reserve & pay**, pay to the Telebirr number in `wrangler.toml` (`PAY_TELEBIRR`, and optional `PAY_BANKS`), then send the transaction number and a screenshot.
+- You get the screenshot in Telegram with **Confirm payment / Reject**. Always check the transaction in your own Telebirr or bank app first.
+- Confirmed items are held for `HOLD_DAYS` (7). The bot reminds you each morning about holds that ran out, with **Collected / Release item** buttons. Collected lowers the stock by one.
+- Stock: add `| stock 5` to a caption (default 1). `/stock 12 5` sets it, `/sold 12` records a sale at the stand, `/list` shows what's free.

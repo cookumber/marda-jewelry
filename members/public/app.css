@@ -61,3 +61,17 @@ button { font: inherit; color: inherit; }
 .thumbs:empty { display: none; }
 .thumb { width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; font-size: 13px; }
 .thumb.is-on { background: var(--gold-grad); color: #1a140b; border-color: transparent; font-weight: 500; }
+.tag { position: absolute; bottom: auto; top: 8px; left: 8px; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px; background: rgba(10,9,8,.8); color: var(--muted); border: 1px solid var(--line); }
+.tag--mine { color: #1a140b; background: var(--gold-grad); border-color: transparent; font-weight: 500; }
+.res-status { margin: 6px 0 0; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--ink-3); color: var(--gold-light); font-size: 14px; line-height: 1.45; }
+.res-form { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--ink-3); }
+.res-amount { margin: 0; font-family: "Cormorant Garamond", serif; font-size: 20px; color: var(--text); }
+.res-accounts { display: grid; gap: 8px; }
+.res-accounts div { padding: 10px 12px; border-radius: 10px; background: var(--ink); border: 1px solid var(--line); font-size: 15px; letter-spacing: .02em; -webkit-user-select: text; user-select: text; }
+.res-accounts span { display: block; font-size: 10px; letter-spacing: .24em; text-transform: uppercase; color: var(--gold); margin-bottom: 2px; }
+.res-form label { display: grid; gap: 6px; font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.res-form input { font: inherit; font-size: 16px; letter-spacing: normal; text-transform: none; color: var(--text); background: var(--ink); border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; -webkit-user-select: text; user-select: text; }
+.res-form input[type=file] { padding: 9px; font-size: 14px; width: 100%; min-width: 0; box-sizing: border-box; }
+.res-error { margin: 0; color: #f2a29a; font-size: 14px; }
+.res-form .small { text-align: center; margin: 0 auto; }
+.btn[disabled] { opacity: .6; }

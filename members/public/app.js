@@ -19,7 +19,7 @@
     ["s-login", "s-wait", "s-app"].forEach(function (s) { $(s).hidden = s !== id; });
   }
 
-  var me = null, items = [], timer = null;
+  var me = null, items = [], timer = null, payInfo = null, current = null;
 
   async function api(path, opts) {
     var r = await fetch(path, Object.assign({ credentials: "same-origin" }, opts || {}));
@@ -69,6 +69,7 @@
     var r = await api("/api/catalog");
     if (r.status === 401) return boot(true);
     me = r.data.me; items = r.data.items || [];
+    if (!payInfo) { var pi = await api("/api/pay-info"); payInfo = pi.data || {}; }
     $("tier").hidden = me.tier !== "vip";
     var cats = [];
     items.forEach(function (i) { if (i.category && cats.indexOf(i.category) < 0) cats.push(i.category); });
@@ -93,6 +94,8 @@
       return '<button type="button" class="card" data-id="' + i.id + '">' +
         '<canvas class="card__img" data-key="' + esc(i.photo_key) + '"></canvas>' +
         (i.min_tier === "vip" ? '<span class="badge badge--card">VIP</span>' : "") +
+        (i.my_reservation ? '<span class="tag tag--mine">' + (i.my_reservation.status === "confirmed" ? "Held for you" : "Awaiting confirmation") + "</span>"
+          : i.reserved ? '<span class="tag">Sold out</span>' : (i.available === 1 ? '<span class="tag">Last one</span>' : "")) +
         ((i.photos || []).length > 1 ? '<span class="count">' + i.photos.length + " photos</span>" : "") +
         '<span class="card__name">' + esc(i.name) + "</span>" +
         (i.price ? '<span class="card__price">' + esc(i.price) + "</span>" : "") +
@@ -191,10 +194,82 @@
       Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle("is-on", x === t); });
       showKey(t.getAttribute("data-k"));
     };
+    current = it;
+    setupReserve(it);
     $("viewer").showModal();
   });
   $("viewer").addEventListener("click", function (e) {
     if (e.target === this || e.target.closest("[data-close]")) this.close();
+  });
+
+  /* ---------- Reserve & pay ---------- */
+  function fmtDate(ts) {
+    try { return new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }); } catch (e) { return ""; }
+  }
+  function amountText(price) {
+    var pct = payInfo.deposit_percent || 100;
+    var n = parseFloat(String(price || "").replace(/[^0-9.]/g, ""));
+    if (!n) return pct < 100 ? "Pay a " + pct + "% deposit to hold it." : "Pay the price shown to hold it.";
+    var v = Math.round(n * pct / 100).toLocaleString("en-US");
+    return pct < 100 ? "Deposit to pay: " + v + " Birr (" + pct + "%). The rest at pickup." : "Amount to pay: " + v + " Birr";
+  }
+  function setupReserve(it) {
+    var form = $("res-form"), st = $("v-status"), btn = $("v-reserve");
+    form.hidden = true; $("res-error").hidden = true; form.reset();
+    st.hidden = true; btn.hidden = true;
+    if (it.my_reservation) {
+      st.hidden = false;
+      st.textContent = it.my_reservation.status === "confirmed"
+        ? "✦ Held for you until " + fmtDate(it.my_reservation.hold_until) + ". Pick it up at the stand in Megenagna."
+        : "We received your payment details and will confirm shortly.";
+      return;
+    }
+    if (it.reserved) { st.hidden = false; st.textContent = "Sold out for now. Call us to ask when it's back."; return; }
+    if (!payInfo || !payInfo.enabled) return;
+    btn.hidden = false;
+    if (it.available > 0 && it.available <= 3) { st.hidden = false; st.textContent = it.available === 1 ? "Only one left ✦" : "Only " + it.available + " left ✦"; }
+  }
+  $("v-reserve").addEventListener("click", function () {
+    var it = current; if (!it) return;
+    this.hidden = true;
+    $("res-amount").textContent = amountText(it.price);
+    var acc = [];
+    if (payInfo.telebirr) acc.push("<div><span>Telebirr</span>" + esc(payInfo.telebirr) + "</div>");
+    (payInfo.banks || []).forEach(function (b) { acc.push("<div><span>Bank</span>" + esc(b) + "</div>"); });
+    $("res-accounts").innerHTML = acc.join("");
+    $("res-note").textContent = "After we confirm, we hold it for you for " + (payInfo.hold_days || 3) + " days.";
+    $("res-form").hidden = false;
+    $("res-txn").focus();
+  });
+
+  // Shrink big phone screenshots before uploading.
+  function shrink(file) {
+    return createImageBitmap(file).then(function (bmp) {
+      var k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+      var c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      return new Promise(function (res) { c.toBlob(function (b) { res(b || file); }, "image/jpeg", 0.85); });
+    }).catch(function () { return file; });
+  }
+
+  $("res-form").addEventListener("submit", async function (e) {
+    e.preventDefault();
+    var err = $("res-error"), sub = $("res-submit"); err.hidden = true;
+    var f = $("res-file").files[0];
+    if (!f) { err.textContent = "Please attach the payment screenshot."; err.hidden = false; return; }
+    sub.disabled = true; sub.textContent = "Sending…";
+    var fd = new FormData();
+    fd.append("productId", current.id);
+    fd.append("txn", $("res-txn").value);
+    fd.append("proof", await shrink(f), "proof.jpg");
+    var r = await fetch("/api/reserve", { method: "POST", body: fd, credentials: "same-origin" });
+    var d = await r.json().catch(function () { return {}; });
+    sub.disabled = false; sub.textContent = "Send for confirmation";
+    if (!r.ok) { err.textContent = d.error && d.error.length > 12 ? d.error : "Something went wrong, please try again or call us."; err.hidden = false; return; }
+    current.my_reservation = { status: "pending" }; current.available = Math.max(0, (current.available || 1) - 1);
+    $("res-form").hidden = true;
+    setupReserve(current);
+    render(document.querySelector(".chip.is-on") ? document.querySelector(".chip.is-on").getAttribute("data-c") : "All");
   });
 
   // Discourage the easy ways of saving photos.

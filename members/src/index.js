@@ -31,10 +31,29 @@ export default {
       if (!s) return json({ error: "login" }, 401);
       if (p === "/api/catalog") return catalog(s, env);
       if (p.startsWith("/api/photo/")) return photo(s, decodeURIComponent(p.slice(11)), env);
+      if (p === "/api/pay-info") return payInfo(env);
+      if (p === "/api/reserve" && req.method === "POST") return reserve(s, req, env);
       return json({ error: "not found" }, 404);
     } catch (e) {
       console.error(e);
       return json({ error: "server" }, 500);
+    }
+  },
+
+  // Daily (see [triggers] in wrangler.toml): remind the owner about holds that have run out.
+  async scheduled(event, env) {
+    await ensureReservationTables(env);
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
+       JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
+       WHERE r.status = 'confirmed' AND r.hold_until < ?`
+    ).bind(now()).all();
+    for (const r of results) {
+      await tg(env, "sendMessage", {
+        chat_id: env.ADMIN_CHAT_ID,
+        text: `⏰ Hold ended: ${r.pname} for ${who(r)}. Did they collect it?`,
+        reply_markup: resButtons(r.id, "confirmed"),
+      });
     }
   },
 };
@@ -144,7 +163,18 @@ async function catalog(s, env) {
   ).all();
   const byId = {};
   for (const e of extra) (byId[e.product_id] = byId[e.product_id] || []).push(e.photo_key);
+  await ensureReservationTables(env);
+  const { results: mine } = await env.DB.prepare(
+    "SELECT product_id, status, hold_until FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
+  ).bind(s.id).all();
+  const mineBy = {};
+  for (const r of mine) mineBy[r.product_id] = r;
+  const avail = await availability(env);
   for (const it of items) {
+    it.available = avail[it.id] ?? 0;
+    if (it.available <= 0) it.reserved = true;
+    const r = mineBy[it.id];
+    if (r) it.my_reservation = { status: r.status, hold_until: r.hold_until };
     it.photos = [it.photo_key].concat((byId[it.id] || []).filter((k) => k !== it.photo_key));
   }
   return json({ me: { name: s.name, phone: s.phone, tier: s.tier }, items });
@@ -272,12 +302,14 @@ async function onMessage(m, env) {
   if (m.photo) return addProduct(m, env);
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
-      "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | vip\n(price and vip are optional; put the caption on one photo of the album)\n\n" +
-      "/list  latest pieces\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" });
+      "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n\n" +
+      "/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" });
   }
   if (text === "/list") {
-    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden FROM products ORDER BY id DESC LIMIT 30").all();
-    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""}${r.min_tier === "vip" ? " · VIP" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
+    await ensureReservationTables(env);
+    const avail = await availability(env);
+    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock FROM products ORDER BY id DESC LIMIT 30").all();
+    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
   }
   let mm;
   if ((mm = text.match(/^\/(hide|show) (\d+)/))) {
@@ -288,6 +320,32 @@ async function onMessage(m, env) {
     const phone = "+" + mm[1].replace(/^\+/, "");
     const r = await env.DB.prepare("UPDATE users SET tier = 'vip' WHERE phone = ?").bind(phone).run();
     return tg(env, "sendMessage", { chat_id: chat, text: r.meta.changes ? `${phone} is now VIP.` : `No member with ${phone}.` });
+  }
+  if ((mm = text.match(/^\/stock (\d+) (\d+)/))) {
+    await ensureReservationTables(env);
+    const r = await env.DB.prepare("UPDATE products SET stock = ? WHERE id = ?").bind(+mm[2], +mm[1]).run();
+    return tg(env, "sendMessage", { chat_id: chat, text: r.meta.changes ? `#${mm[1]} now has ${mm[2]} in stock.` : `No piece #${mm[1]}.` });
+  }
+  if ((mm = text.match(/^\/sold (\d+)/))) {
+    await ensureReservationTables(env);
+    await env.DB.prepare("UPDATE products SET stock = MAX(0, stock - 1) WHERE id = ?").bind(+mm[1]).run();
+    const p = await env.DB.prepare("SELECT name, stock FROM products WHERE id = ?").bind(+mm[1]).first();
+    return tg(env, "sendMessage", { chat_id: chat, text: p ? `Sold one ${p.name}. ${p.stock} left.` : `No piece #${mm[1]}.` });
+  }
+  if (text === "/reservations") {
+    await ensureReservationTables(env);
+    const { results } = await env.DB.prepare(
+      `SELECT r.id, r.status, r.txn, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
+       JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
+       WHERE r.status IN ('pending','confirmed') ORDER BY r.id DESC`
+    ).all();
+    if (!results.length) return tg(env, "sendMessage", { chat_id: chat, text: "No open reservations." });
+    for (const r of results) {
+      await tg(env, "sendMessage", { chat_id: chat,
+        text: `#${r.id} ${r.pname} · ${who(r)} · ${r.status === "pending" ? "waiting for you (txn " + r.txn + ")" : "held"}`,
+        reply_markup: resButtons(r.id, r.status) });
+    }
+    return;
   }
   if (text === "/pending") {
     const { results } = await env.DB.prepare("SELECT * FROM users WHERE status = 'pending' AND phone IS NOT NULL").all();
@@ -344,12 +402,146 @@ async function addProduct(m, env) {
   }
 
   const vip = parts.some((x) => x.toLowerCase() === "vip");
-  const rest = parts.filter((x) => x.toLowerCase() !== "vip");
+  const stockRe = /^(?:stock|qty|x)\s*(\d+)$|^(\d+)\s*(?:pcs?|pieces|in stock)$/i;
+  const stockPart = parts.find((x) => stockRe.test(x));
+  const stockM = stockPart ? stockPart.match(stockRe) : null;
+  const stock = stockM ? parseInt(stockM[1] || stockM[2], 10) : 1;
+  const rest = parts.filter((x) => x.toLowerCase() !== "vip" && x !== stockPart);
+  await ensureReservationTables(env);
   const r = await env.DB.prepare(
-    "INSERT INTO products (name, category, price, min_tier, photo_key, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
-  ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, now()).first();
+    "INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"
+  ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, stock, now()).first();
   if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
-  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]}${vip ? " (VIP only)" : ""}${group ? " with all album photos" : ""} ✦` });
+  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${vip ? " (VIP only)" : ""}${group ? " with all album photos" : ""} ✦` });
+}
+
+/* ---------------- Reservations ----------------
+   Member pays by Telebirr or bank, uploads proof; the owner confirms in Telegram. */
+
+let reservationTablesReady = false;
+async function ensureReservationTables(env) {
+  if (reservationTablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS reservations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', txn TEXT, proof_key TEXT, amount TEXT,
+      created_at INTEGER NOT NULL, hold_until INTEGER)`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS reservations_product ON reservations (product_id, status)"),
+  ]);
+  try { await env.DB.prepare("ALTER TABLE products ADD COLUMN stock INTEGER NOT NULL DEFAULT 1").run(); } catch (e) { /* already there */ }
+  reservationTablesReady = true;
+}
+
+async function availability(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.stock, (SELECT COUNT(*) FROM reservations r WHERE r.product_id = p.id AND r.status IN ('pending','confirmed')) held
+     FROM products p`
+  ).all();
+  const out = {};
+  for (const r of results) out[r.id] = Math.max(0, (r.stock == null ? 1 : r.stock) - r.held);
+  return out;
+}
+
+const banks = (env) => String(env.PAY_BANKS || "").split(";").map((x) => x.trim()).filter(Boolean);
+const payEnabled = (env) => Boolean(String(env.PAY_TELEBIRR || "").trim() || banks(env).length);
+
+function amountFor(env, price) {
+  const pct = Math.min(100, Math.max(1, parseInt(env.DEPOSIT_PERCENT || "100", 10) || 100));
+  const n = parseFloat(String(price || "").replace(/[^0-9.]/g, ""));
+  if (!n) return pct === 100 ? "" : `${pct}% of the price`;
+  const v = Math.round((n * pct) / 100);
+  return `${v.toLocaleString("en-US")} Birr${pct < 100 ? ` (${pct}% deposit)` : ""}`;
+}
+
+function payInfo(env) {
+  return json({
+    enabled: payEnabled(env),
+    telebirr: String(env.PAY_TELEBIRR || "").trim(),
+    banks: banks(env),
+    deposit_percent: parseInt(env.DEPOSIT_PERCENT || "100", 10) || 100,
+    hold_days: parseInt(env.HOLD_DAYS || "3", 10) || 3,
+  });
+}
+
+function resButtons(id, status) {
+  if (status === "pending") return { inline_keyboard: [[
+    { text: "✅ Confirm payment", callback_data: `r:${id}:ok` },
+    { text: "❌ Reject", callback_data: `r:${id}:no` },
+  ]] };
+  return { inline_keyboard: [[
+    { text: "Collected", callback_data: `r:${id}:done` },
+    { text: "Release item", callback_data: `r:${id}:rel` },
+  ]] };
+}
+
+async function reserve(s, req, env) {
+  if (!payEnabled(env)) return json({ error: "disabled" }, 400);
+  await ensureReservationTables(env);
+  const form = await req.formData();
+  const productId = parseInt(form.get("productId"), 10);
+  const txn = String(form.get("txn") || "").trim().slice(0, 80);
+  const file = form.get("proof");
+  if (!productId || !txn) return json({ error: "Please enter the transaction number." }, 400);
+  if (!file || typeof file === "string" || file.size > 4 * 1024 * 1024) return json({ error: "Please attach the payment screenshot." }, 400);
+
+  const p = await env.DB.prepare("SELECT * FROM products WHERE id = ? AND hidden = 0").bind(productId).first();
+  if (!p || (TIER_RANK[p.min_tier] || 1) > (TIER_RANK[s.tier] || 1)) return json({ error: "not found" }, 404);
+  const avail = await availability(env);
+  if ((avail[productId] ?? 0) <= 0) return json({ error: "Sorry, this piece has just sold out." }, 409);
+  const already = await env.DB.prepare("SELECT id FROM reservations WHERE product_id = ? AND user_id = ? AND status IN ('pending','confirmed')").bind(productId, s.id).first();
+  if (already) return json({ error: "You've already reserved this piece." }, 409);
+  const { n } = await env.DB.prepare("SELECT COUNT(*) n FROM reservations WHERE user_id = ? AND status = 'pending'").bind(s.id).first();
+  if (n >= 3) return json({ error: "You have 3 reservations waiting for confirmation. Please wait for those first." }, 429);
+
+  const proofKey = "r/" + rid(10) + ".jpg";
+  const buf = await file.arrayBuffer();
+  await env.PHOTOS.put(proofKey, buf);
+  const amount = amountFor(env, p.price);
+  const r = await env.DB.prepare(
+    "INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
+  ).bind(productId, s.id, txn, proofKey, amount, now()).first();
+
+  const caption = `🧾 Reservation #${r.id}\nTxn: ${txn}\n${p.name}${amount ? " · " + amount : ""}\nFrom ${who(s)}\n\nCheck the transaction in your Telebirr/bank app before confirming.`;
+  if (env.TG_LOG) {
+    console.log("TG sendPhoto", caption);
+  } else {
+    const fd = new FormData();
+    fd.append("chat_id", String(env.ADMIN_CHAT_ID));
+    fd.append("caption", caption);
+    fd.append("reply_markup", JSON.stringify(resButtons(r.id, "pending")));
+    fd.append("photo", new Blob([buf], { type: file.type || "image/jpeg" }), "proof.jpg");
+    await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`, { method: "POST", body: fd });
+  }
+  return json({ ok: true, id: r.id });
+}
+
+async function onReservationButton(q, env, id, action) {
+  await ensureReservationTables(env);
+  const r = await env.DB.prepare(
+    `SELECT r.*, p.name pname, u.tg_id, u.name, u.phone FROM reservations r
+     JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id WHERE r.id = ?`
+  ).bind(+id).first();
+  if (!r) return "Reservation not found";
+  const days = parseInt(env.HOLD_DAYS || "3", 10) || 3;
+  if (action === "ok") {
+    if (r.status !== "pending") return `#${r.id} was already ${r.status}`;
+    const until = now() + days * DAY;
+    await env.DB.prepare("UPDATE reservations SET status = 'confirmed', hold_until = ? WHERE id = ?").bind(until, r.id).run();
+    const date = new Date(until * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "Africa/Addis_Ababa" });
+    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `✦ Payment confirmed! ${r.pname} is held for you until ${date}. See you at the stand in Megenagna.` });
+    await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: resButtons(r.id, "confirmed") });
+    return null;
+  }
+  const map = { no: "rejected", done: "collected", rel: "released" };
+  if (!map[action]) return null;
+  if (r.status !== "pending" && r.status !== "confirmed") return `#${r.id} was already ${r.status}`;
+  const stmts = [env.DB.prepare("UPDATE reservations SET status = ? WHERE id = ?").bind(map[action], r.id)];
+  if (action === "done") stmts.push(env.DB.prepare("UPDATE products SET stock = MAX(0, stock - 1) WHERE id = ?").bind(r.product_id));
+  await env.DB.batch(stmts);
+  if (action === "no") {
+    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `We couldn't confirm the payment for ${r.pname}. Please call us on +251 911 101 071 and we'll sort it out.` });
+  }
+  return `#${r.id} ${r.pname} for ${who(r)}: ${map[action]}`;
 }
 
 async function onButton(q, env) {
@@ -372,6 +564,17 @@ async function onButton(q, env) {
       result = `✅ ${who(u)} approved${tier === "vip" ? " as VIP" : ""}`;
       await tg(env, "sendMessage", { chat_id: u.tg_id, text: "You're approved! Open the Marda app to see the collection ✦" });
     }
+  }
+
+  if (kind === "r") {
+    const msg = await onReservationButton(q, env, id, action);
+    await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Done" });
+    if (msg) {
+      const edit = q.message.photo ? "editMessageCaption" : "editMessageText";
+      const field = q.message.photo ? "caption" : "text";
+      return tg(env, edit, { chat_id: q.message.chat.id, message_id: q.message.message_id, [field]: msg });
+    }
+    return;
   }
 
   if (kind === "d") {

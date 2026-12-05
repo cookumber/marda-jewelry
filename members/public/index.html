@@ -58,7 +58,23 @@
       <h2 id="v-name"></h2>
       <p class="price" id="v-price"></p>
       <p class="muted" id="v-note"></p>
-      <a class="btn btn--gold" href="tel:+251911101071">Call to reserve</a>
+      <p class="res-status" id="v-status" hidden></p>
+      <button class="btn btn--gold" type="button" id="v-reserve" hidden>Reserve &amp; pay</button>
+      <form class="res-form" id="res-form" hidden>
+        <p class="eyebrow">Reserve this piece</p>
+        <p class="res-amount" id="res-amount"></p>
+        <div class="res-accounts" id="res-accounts"></div>
+        <label>Transaction number
+          <input name="txn" id="res-txn" autocomplete="off" required placeholder="e.g. DCK7Q2XZ9A">
+        </label>
+        <label>Payment screenshot
+          <input type="file" id="res-file" accept="image/*" required>
+        </label>
+        <p class="res-error" id="res-error" hidden></p>
+        <button class="btn btn--gold" type="submit" id="res-submit">Send for confirmation</button>
+        <p class="small" id="res-note"></p>
+      </form>
+      <a class="btn btn--ghost" id="v-call" href="tel:+251911101071">Call us</a>
     </div>
   </dialog>
 

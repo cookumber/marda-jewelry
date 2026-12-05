@@ -24,7 +24,17 @@ BOT_USERNAME = "MardaJewelryBot"   # e.g. MardaClubBot (without @)
 SCRAPE_LIMIT = "120"                          # photo views allowed per 10 minutes before an account is paused
 MAX_DEVICES = "2"
 
+# Reservations: members pay you directly, then attach the screenshot and transaction number.
+# The Reserve button stays hidden until at least one payment account is filled in.
+PAY_TELEBIRR = "+251 911 101 071"                          # e.g. "0911 101 071 (Aman ...)"
+PAY_BANKS = ""                                # e.g. "CBE 1000123456789 (Aman ...); Awash 0132...". Separate with ;
+DEPOSIT_PERCENT = "100"                       # 100 = full payment, 30 = 30% deposit
+HOLD_DAYS = "7"                               # days a paid item is held for pickup
+
 # Secrets (set in the Cloudflare dashboard, never commit them):
 #   BOT_TOKEN       from @BotFather
 #   ADMIN_CHAT_ID   your own Telegram chat id (the bot tells you with /whoami)
 #   WEBHOOK_SECRET  any long random text
+
+[triggers]
+crons = ["0 6 * * *"]   # 9:00 AM Addis Ababa: remind the owner about holds that ran out
