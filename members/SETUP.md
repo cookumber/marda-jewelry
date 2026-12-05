@@ -21,7 +21,7 @@ Price and `vip` are optional. Other commands: `/list`, `/hide 12`, `/show 12`, `
 1. **Telegram bot:** in Telegram, message **@BotFather**, send `/newbot`, name it (e.g. *Marda Club*, username `MardaClubBot`). Keep the token it gives you private.
 2. **Cloudflare:** create a free account at dash.cloudflare.com.
 3. **Database + storage:** in the dashboard create a D1 database named `marda-club` and a KV namespace named `marda-club-photos`. Copy their IDs into `wrangler.toml` (in the repository root).
-   Then open the D1 database → Console, paste the contents of `schema.sql`, and run it.
+   Then open the D1 database → Console, paste the contents of `schema-console.sql` (one line, no comments: the console ignores multi-line input with comments), and run it.
 4. **Deploy:** Workers & Pages → Create → Import a repository → pick `marda-jewelry`, leave the root directory empty (the config is in the repository root). Deploy.
 5. **Secrets:** in the worker's Settings → Variables, add `BOT_TOKEN` (from BotFather), `WEBHOOK_SECRET` (any long random text) and set `BOT_USERNAME`.
 6. **Connect the bot:** open `https://<your-worker-url>/setup?key=<WEBHOOK_SECRET>` once. Then message your bot `/whoami`, and add the number it replies with as `ADMIN_CHAT_ID`.
