@@ -46,6 +46,13 @@ window.MARDA_CATEGORIES = [
         photos: ["imitation/sunburst-dome-studs-1.jpg", "imitation/sunburst-dome-studs-2.jpg", "imitation/sunburst-dome-studs-3.jpg"] },
       { name: "Hamsa Beaded Bracelet Stack", note: "Stackable beaded set with hamsa charm and tassel. Turquoise or pastel.", featured: true,
         photos: ["imitation/hamsa-bracelet-stack-1.jpg", "imitation/hamsa-bracelet-stack-2.jpg", "imitation/hamsa-bracelet-stack-3.jpg", "imitation/hamsa-bracelet-stack-4.jpg", "imitation/hamsa-bracelet-stack-5.jpg"] },
+      { name: "Pearl Clover Drop Earrings", note: "Mother-of-pearl clover with a pearl drop, gold-tone", featured: true, photo: "imitation/pearl-clover-drop.jpg" },
+      { name: "Onyx Pearl Flower Studs", note: "Black crystal centre ringed with pearls", featured: true,
+        photos: ["imitation/onyx-pearl-flower-1.jpg", "imitation/onyx-pearl-flower-2.jpg"] },
+      { name: "Pearl Starburst Studs", note: "Gold-tone burst tipped with tiny pearls", featured: true, photo: "imitation/pearl-starburst.jpg" },
+      { name: "Champagne Pearl Crystal Bar Earrings", note: "Champagne pearl under a baguette crystal, gold-tone", photo: "imitation/champagne-pearl-bar.jpg" },
+      { name: "Silver Pearl Crystal Bar Earrings", note: "White pearl under a baguette crystal, silver-tone", photo: "imitation/silver-pearl-bar.jpg" },
+      { name: "Silver Loop Pearl Drop Earrings", note: "Sculpted silver-tone loop holding a pearl", photo: "imitation/silver-loop-pearl.jpg" },
       { name: "Pavé Square Studs", note: "Gold-tone squares set with sparkling crystals", photo: "imitation/pave-square-studs.jpg" },
       { name: "Open Square Crystal Studs", note: "Open-square studs edged in crystals", photo: "imitation/open-square-crystal-studs.jpg" },
       { name: "Gold Cross Pendant", note: "Clean, polished gold-tone cross", photo: "imitation/gold-cross-pendant.jpg" }
