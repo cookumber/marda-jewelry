@@ -1,0 +1,34 @@
+# Marda Club: members-only collection
+
+Free to run: Cloudflare free plan (Workers, D1 database, KV storage) plus a Telegram bot. No credit card needed.
+
+## How it works for customers
+1. They open `club.mardajewelry.com` and tap **Continue with Telegram**.
+2. The Marda bot asks them to share their phone number (Telegram confirms it's their own).
+3. You get a message from the bot with **Approve / Approve as VIP / Reject**.
+4. Once approved, the app opens by itself. They can tap Share → **Add to Home Screen** to install it.
+
+Protections: up to 2 devices per customer (a 3rd needs your OK), photos only load for approved members and show the viewer's phone number across them, and anyone opening more than 120 photos in 10 minutes is paused automatically with an alert to you.
+
+## Adding pieces (from your phone)
+Send a photo to the bot with a caption:
+
+    Woven Crescent Hoops | Fashion Jewelry | 850 Birr | vip
+
+Price and `vip` are optional. Other commands: `/list`, `/hide 12`, `/show 12`, `/pending`, `/vip +2519…`, `/help`.
+
+## One-time setup (about 15 minutes)
+1. **Telegram bot:** in Telegram, message **@BotFather**, send `/newbot`, name it (e.g. *Marda Club*, username `MardaClubBot`). Keep the token it gives you private.
+2. **Cloudflare:** create a free account at dash.cloudflare.com.
+3. **Database + storage:** in the dashboard create a D1 database named `marda-club` and a KV namespace named `marda-club-photos`. Copy their IDs into `wrangler.toml`.
+   Then open the D1 database → Console, paste the contents of `schema.sql`, and run it.
+4. **Deploy:** Workers & Pages → Create → Import a repository → pick `marda-jewelry`, set the root directory to `members`. Deploy.
+5. **Secrets:** in the worker's Settings → Variables, add `BOT_TOKEN` (from BotFather), `WEBHOOK_SECRET` (any long random text) and set `BOT_USERNAME`.
+6. **Connect the bot:** open `https://<your-worker-url>/setup?key=<WEBHOOK_SECRET>` once. Then message your bot `/whoami`, and add the number it replies with as `ADMIN_CHAT_ID`.
+7. **Subdomain:** in the worker's Settings → Domains & Routes, add `club.mardajewelry.com` and follow the record it shows for Namecheap.
+
+## Local testing
+    npm install
+    npx wrangler d1 execute marda-club --local --file=schema.sql
+    npx wrangler dev
+`.dev.vars` with `TG_LOG=1` logs bot messages instead of sending them.

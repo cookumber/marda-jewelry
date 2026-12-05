@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Marda Club</title>
+  <meta name="theme-color" content="#0a0908">
+  <link rel="icon" type="image/png" href="/img/favicon-32.png">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500&family=Cormorant+Garamond:ital,wght@0,500;1,400&family=Jost:wght@300;400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <!-- Login -->
+  <section class="screen" id="s-login" hidden>
+    <img class="logo" src="/img/logo.png" alt="Marda Jewelry" width="900" height="629">
+    <h1>Marda Club</h1>
+    <p class="lead">Our full collection is for Marda customers only.</p>
+    <a class="btn btn--gold" id="tg-link" href="#" target="_blank" rel="noopener">Continue with Telegram</a>
+    <p class="small">We'll ask you to share your phone number in Telegram, then we approve you. It usually takes a few minutes during shop hours.</p>
+  </section>
+
+  <!-- Waiting -->
+  <section class="screen" id="s-wait" hidden>
+    <img class="mono" src="/img/monogram.png" alt="" width="60" height="70">
+    <h1 id="wait-title">Waiting for approval</h1>
+    <p class="lead" id="wait-text">Thank you! We'll approve you shortly. This page updates by itself.</p>
+    <div class="dots" aria-hidden="true"><span></span><span></span><span></span></div>
+    <a class="btn btn--ghost" id="tg-again" href="#" target="_blank" rel="noopener">Open Telegram again</a>
+    <button class="link" id="restart" type="button">Start over</button>
+  </section>
+
+  <!-- Catalog -->
+  <section id="s-app" hidden>
+    <header class="bar">
+      <img src="/img/monogram.png" alt="" width="24" height="28">
+      <span class="bar__name">Marda Club</span>
+      <span class="badge" id="tier" hidden>VIP</span>
+      <button class="link" id="logout" type="button">Log out</button>
+    </header>
+    <div class="chips" id="chips"></div>
+    <main class="grid" id="grid"></main>
+    <p class="empty" id="empty" hidden>New pieces are on their way ✦</p>
+  </section>
+
+  <dialog class="viewer" id="viewer">
+    <button class="viewer__close" type="button" data-close aria-label="Close">×</button>
+    <canvas id="viewer-canvas"></canvas>
+    <div class="viewer__body">
+      <p class="eyebrow" id="v-cat"></p>
+      <h2 id="v-name"></h2>
+      <p class="price" id="v-price"></p>
+      <p class="muted" id="v-note"></p>
+      <a class="btn btn--gold" href="tel:+251911101071">Call to reserve</a>
+    </div>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

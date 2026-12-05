@@ -1,0 +1,27 @@
+# Marda Club: members-only collection, runs on Cloudflare's free plan.
+name = "marda-club"
+main = "src/index.js"
+compatibility_date = "2025-10-01"
+
+[assets]
+directory = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "marda-club"
+database_id = "REPLACE_WITH_D1_ID"
+
+# Photos live in Workers KV (free plan, no card needed). They are only served to approved members.
+[[kv_namespaces]]
+binding = "PHOTOS"
+id = "REPLACE_WITH_KV_ID"
+
+[vars]
+BOT_USERNAME = "REPLACE_WITH_BOT_USERNAME"   # e.g. MardaClubBot (without @)
+SCRAPE_LIMIT = "120"                          # photo views allowed per 10 minutes before an account is paused
+MAX_DEVICES = "2"
+
+# Secrets (set in the Cloudflare dashboard, never commit them):
+#   BOT_TOKEN       from @BotFather
+#   ADMIN_CHAT_ID   your own Telegram chat id (the bot tells you with /whoami)
+#   WEBHOOK_SECRET  any long random text
