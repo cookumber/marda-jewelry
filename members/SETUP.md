@@ -88,3 +88,9 @@ Send `/stats` to the bot: last 7 days' reservations (paid with a Birr total, wai
 ### Photos
 - Every photo shows as a centred square with a small Marda monogram in the corner. Members swipe left and right through a piece's photos (it loops from the last back to the first); the numbers and arrows (on computers) still work.
 - Best results: **square photos, about 1200 × 1200**, with the piece in the middle. Telegram sends the bot photos at up to 1280 px, which is plenty. Anything that isn't square gets its edges trimmed.
+
+### Bot pieces on mardajewelry.com
+- Pieces you add through the bot now also show on the public website, **never with a price** (and never stock numbers). They appear once the VIP head start is over (straight away with `| now`), and the newest 8 go in "Just arrived".
+- Add `| club` to a caption to keep a piece in Marda Club only. `/club 12` takes #12 off the website, `/site 12` puts it back. VIP-only pieces never go on the website.
+- Changes reach the website within about 5 minutes. A piece's category is matched by words such as "fashion", "silver", "umbrella", "perfume", "mascara", "scarf" or "bandana" (the `aliases` in `assets/js/products.js`); anything else goes under Accessories.
+- The website reads this from `clubApi` in `assets/js/products.js`. Change it to `https://club.mardajewelry.com` once that address works.

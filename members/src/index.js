@@ -27,6 +27,9 @@ export default {
       if (p === "/api/auth/start" && req.method === "POST") return authStart(req, env);
       if (p === "/api/auth/status") return authStatus(url, env);
       if (p === "/api/logout" && req.method === "POST") return logout(req, env);
+      // Public, price-free feed for mardajewelry.com
+      if (p === "/api/public/catalog") return publicCatalog(req, env);
+      if (p.startsWith("/api/public/photo/")) return publicPhoto(req, decodeURIComponent(p.slice(18)), env);
 
       const s = await session(req, env);
       if (p === "/api/me") return s ? json({ name: s.name, phone: s.phone, tier: s.tier }) : json({ error: "login" }, 401);
@@ -123,6 +126,8 @@ async function ensureClubTables(env) {
     "ALTER TABLE reservations ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE login_tokens ADD COLUMN src TEXT",
     "ALTER TABLE users ADD COLUMN source TEXT",
+    // Show on the public website too (never with a price). 0 = Marda Club only.
+    "ALTER TABLE products ADD COLUMN on_site INTEGER NOT NULL DEFAULT 1",
   ];
   for (const c of cols) { try { await env.DB.prepare(c).run(); } catch (e) { /* already there */ } }
   clubTablesReady = true;
@@ -600,8 +605,8 @@ async function onMessage(m, env) {
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
       "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n" +
-      `New pieces show to VIPs first and to everyone ${earlyHours(env)}h later. Add | now to show one to everyone straight away.\n\n` +
-      "/stats  this week's sales dashboard\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      `New pieces show to VIPs first and to everyone ${earlyHours(env)}h later, and then on mardajewelry.com too (never with a price). Add | now to show one to everyone straight away, or | club to keep it off the website.\n\n` +
+      "/stats  this week's sales dashboard\n/site 12  show #12 on mardajewelry.com too (no price)\n/club 12  keep #12 in Marda Club only\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
       (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
   if (text === "/stats") return stats(chat, env);
@@ -610,8 +615,14 @@ async function onMessage(m, env) {
     const avail = await availability(env);
     await ensureClubTables(env);
     const t = now();
-    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at FROM products ORDER BY id DESC LIMIT 30").all();
-    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
+    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at, on_site FROM products ORDER BY id DESC LIMIT 30").all();
+    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.min_tier !== "vip" && !r.on_site ? " · club only" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
+  }
+  if ((mm = text.match(/^\/(site|club) (\d+)/))) {
+    await ensureClubTables(env);
+    const r = await env.DB.prepare("UPDATE products SET on_site = ? WHERE id = ?").bind(mm[1] === "site" ? 1 : 0, +mm[2]).run();
+    return tg(env, "sendMessage", { chat_id: chat, text: !r.meta.changes ? `No piece #${mm[2]}.`
+      : mm[1] === "site" ? `#${mm[2]} will show on mardajewelry.com (no price, VIP pieces never do). It can take up to 5 minutes.` : `#${mm[2]} is now Marda Club only. It leaves the website within 5 minutes.` });
   }
   if ((mm = text.match(/^\/(hide|show) (\d+)/))) {
     await env.DB.prepare("UPDATE products SET hidden = ? WHERE id = ?").bind(mm[1] === "hide" ? 1 : 0, +mm[2]).run();
@@ -708,6 +719,10 @@ async function addProduct(m, env) {
   // "now" skips VIP early access for this piece.
   const nowFlag = parts.findIndex((x) => /^(now|no early)$/i.test(x));
   if (nowFlag > 0) parts.splice(nowFlag, 1);
+  // "club" keeps a piece off the public website.
+  const clubFlag = parts.findIndex((x) => /^(club|club only|members only)$/i.test(x));
+  if (clubFlag > 0) parts.splice(clubFlag, 1);
+  const onSite = vip || clubFlag > 0 ? 0 : 1;
   const stockRe = /^(?:stock|qty|x)\s*(\d+)$|^(\d+)\s*(?:pcs?|pieces|in stock)$/i;
   const stockPart = parts.find((x) => stockRe.test(x));
   const stockM = stockPart ? stockPart.match(stockRe) : null;
@@ -718,12 +733,14 @@ async function addProduct(m, env) {
   const early = vip || nowFlag > 0 ? 0 : earlyHours(env);
   const publicAt = t + early * 3600;
   const r = await env.DB.prepare(
-    `INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at, public_at, vip_announced, public_announced)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?) RETURNING id`
-  ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, stock, t, publicAt, vip ? 1 : 0).first();
-  const drop = vip ? "VIP only. VIPs get an alert in about 10 minutes."
+    `INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at, public_at, vip_announced, public_announced, on_site)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?) RETURNING id`
+  ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, stock, t, publicAt, vip ? 1 : 0, onSite).first();
+  const drop = (vip ? "VIP only. VIPs get an alert in about 10 minutes."
     : early ? `VIPs see it now (alert in about 10 minutes), everyone else from ${fmtTime(publicAt)}.`
-    : "Everyone sees it now. Alert goes out in about 10 minutes.";
+    : "Everyone sees it now. Alert goes out in about 10 minutes.") +
+    (onSite ? `\nOn mardajewelry.com (no price) ${early ? "from " + fmtTime(publicAt) : "now"}. /club ${r.id} keeps it off the website.`
+      : vip ? "" : `\nMarda Club only, not on the website. /site ${r.id} adds it.`);
   if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
   return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${group ? " with all album photos" : ""} ✦\n${drop}` });
 }
@@ -1001,4 +1018,56 @@ async function stats(chat, env) {
     low.length ? cap(low) : "  Nothing running low.",
   ].join("\n");
   return tg(env, "sendMessage", { chat_id: chat, text });
+}
+
+/* ---------------- Public feed for mardajewelry.com ----------------
+   Only pieces that everyone can see in the club and that are on_site, after the
+   VIP head start. Never a price, never stock numbers. */
+
+const PUBLIC_SQL = `hidden = 0 AND min_tier = 'customer' AND on_site = 1 AND (public_at IS NULL OR public_at <= ?)`;
+const cors = { "access-control-allow-origin": "*" };
+
+async function publicCatalog(req, env) {
+  const cache = caches.default;
+  const hit = await cache.match(req.url);
+  if (hit) return hit;
+  await ensureClubTables(env);
+  await ensureAlbumTables(env);
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, category, note, photo_key, created_at FROM products WHERE ${PUBLIC_SQL} ORDER BY id DESC LIMIT 200`
+  ).bind(now()).all();
+  const { results: extra } = await env.DB.prepare(
+    "SELECT a.product_id, p.photo_key FROM product_albums a JOIN album_photos p ON p.media_group = a.media_group ORDER BY p.created_at"
+  ).all();
+  const byId = {};
+  for (const e of extra) (byId[e.product_id] = byId[e.product_id] || []).push(e.photo_key);
+  const items = results.map((r) => ({
+    id: r.id, name: r.name, category: r.category || "", note: r.note || "", added: r.created_at,
+    photos: [r.photo_key].concat((byId[r.id] || []).filter((k) => k !== r.photo_key)).filter(Boolean),
+  }));
+  const res = json({ items }, 200, { ...cors, "cache-control": "public, max-age=300" });
+  await cache.put(req.url, res.clone());
+  return res;
+}
+
+async function publicPhoto(req, key, env) {
+  const cache = caches.default;
+  const hit = await cache.match(req.url);
+  if (hit) return hit;
+  await ensureClubTables(env);
+  await ensureAlbumTables(env);
+  const ok = await env.DB.prepare(
+    `SELECT 1 FROM products WHERE photo_key = ? AND ${PUBLIC_SQL}
+     UNION ALL
+     SELECT 1 FROM album_photos ap JOIN product_albums pa ON pa.media_group = ap.media_group
+       JOIN products ON products.id = pa.product_id WHERE ap.photo_key = ? AND ${PUBLIC_SQL.replace(/\b(hidden|min_tier|on_site|public_at)\b/g, "products.$1")}
+     LIMIT 1`
+  ).bind(key, now(), key, now()).first();
+  if (!ok) return new Response("not found", { status: 404, headers: cors });
+  const data = await env.PHOTOS.get(key, "arrayBuffer");
+  if (!data) return new Response("not found", { status: 404, headers: cors });
+  // Short cache, so a piece taken off the site disappears within the hour.
+  const res = new Response(data, { headers: { ...cors, "content-type": "image/jpeg", "cache-control": "public, max-age=3600" } });
+  await cache.put(req.url, res.clone());
+  return res;
 }

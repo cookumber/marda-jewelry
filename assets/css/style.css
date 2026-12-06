@@ -279,7 +279,7 @@ button { font: inherit; color: inherit; }
   background: rgba(10, 9, 8, 0.7); border: 1px solid var(--line); color: var(--gold-light); font-size: 24px; line-height: 1; cursor: pointer;
 }
 .viewer__main { position: relative; aspect-ratio: 1; background: var(--ink-3); overflow: hidden; touch-action: pan-y; }
-.viewer__slide { position: absolute; inset: 0; }
+.viewer__slide { position: absolute; inset: 0; background: var(--ink-3); will-change: transform; }
 .viewer__slide img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
 .viewer__arrow {
   position: absolute; top: 50%; z-index: 2; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%;
@@ -340,6 +340,6 @@ button { font: inherit; color: inherit; }
 }
 
 /* Small Marda monogram on product photos */
-.piece__media img.mark, .cat__media img.mark, .strip__item img.mark, .viewer__slide img.mark {
+.piece__media img.mark, .cat__media img.mark, .strip__item img.mark, .viewer__main img.mark {
   position: absolute; right: 4%; bottom: 4%; z-index: 2; width: 9%; min-width: 16px; max-width: 44px; height: auto; transform: none; opacity: .75; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
 .strip__item img.mark { bottom: auto; top: 5%; }
