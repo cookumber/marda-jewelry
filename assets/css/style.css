@@ -162,7 +162,7 @@ button { font: inherit; color: inherit; }
   animation: fade .4s ease both; transition: border-color .3s ease;
 }
 .piece:hover { border-color: rgba(218, 181, 116, 0.5); }
-.piece__media { aspect-ratio: 4 / 5; overflow: hidden; }
+.piece__media { aspect-ratio: 1; overflow: hidden; } /* every photo shows as a square, so the grid stays even */
 .piece__media img { width: 100%; height: 100%; object-fit: cover; }
 .piece__body { padding: 12px 12px 14px; display: flex; flex-direction: column; gap: 2px; }
 .piece__cat { font-size: 10px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--gold); }
@@ -192,7 +192,7 @@ button { font: inherit; color: inherit; }
 }
 .strip::-webkit-scrollbar { display: none; }
 .strip__item {
-  position: relative; flex: none; width: 72vw; max-width: 320px; aspect-ratio: 4 / 5;
+  position: relative; flex: none; width: 72vw; max-width: 320px; aspect-ratio: 1;
   border-radius: 18px; overflow: hidden; scroll-snap-align: center; padding: 0; cursor: pointer;
   border: 1px solid var(--line); background: var(--ink-2);
 }
@@ -278,8 +278,19 @@ button { font: inherit; color: inherit; }
   position: absolute; top: 10px; right: 10px; z-index: 2; width: 40px; height: 40px; border-radius: 50%;
   background: rgba(10, 9, 8, 0.7); border: 1px solid var(--line); color: var(--gold-light); font-size: 24px; line-height: 1; cursor: pointer;
 }
-.viewer__main { aspect-ratio: 1; background: var(--ink-3); }
-.viewer__main img { width: 100%; height: 100%; object-fit: cover; }
+.viewer__main { position: relative; aspect-ratio: 1; background: var(--ink-3); overflow: hidden; touch-action: pan-y; }
+.viewer__slide { position: absolute; inset: 0; }
+.viewer__slide img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
+.viewer__arrow {
+  position: absolute; top: 50%; z-index: 2; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%;
+  background: rgba(10, 9, 8, 0.6); border: 1px solid var(--line); color: var(--gold-light); font-size: 28px; line-height: 1; cursor: pointer;
+}
+.viewer__arrow--prev { left: 10px; } .viewer__arrow--next { right: 10px; }
+@media (hover: none) { .viewer__arrow { display: none; } }
+.viewer__pos {
+  position: absolute; left: 12px; bottom: 12px; z-index: 2; padding: 3px 9px; border-radius: 999px; font-size: 11px; letter-spacing: .12em;
+  background: rgba(10, 9, 8, 0.72); color: var(--gold-light); border: 1px solid var(--line);
+}
 .viewer__thumbs { display: flex; gap: 8px; padding: 10px; overflow-x: auto; background: var(--ink); }
 .viewer__thumb { flex: none; width: 56px; height: 56px; padding: 0; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: none; cursor: pointer; opacity: .55; }
 .viewer__thumb.is-active { opacity: 1; border-color: var(--gold); }
@@ -327,3 +338,8 @@ button { font: inherit; color: inherit; }
   .fab { display: none; }
   .footer { padding-bottom: 48px; }
 }
+
+/* Small Marda monogram on product photos */
+.piece__media img.mark, .cat__media img.mark, .strip__item img.mark, .viewer__slide img.mark {
+  position: absolute; right: 4%; bottom: 4%; z-index: 2; width: 9%; min-width: 16px; max-width: 44px; height: auto; transform: none; opacity: .75; pointer-events: none; filter: drop-shadow(0 1px 2px rgba(0,0,0,.6)); }
+.strip__item img.mark { bottom: auto; top: 5%; }

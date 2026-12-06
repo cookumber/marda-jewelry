@@ -48,3 +48,43 @@ The owner (ADMIN_CHAT_ID) can add helpers who get every alert and can use every 
 
 `/admins` lists managers, `/removeadmin +2519XXXXXXXX` removes one. Only the owner can add or remove.
 When one manager taps a button, the others get a short note saying who did what.
+
+## Alerts, wishlist, VIP drops, gifts, stats (December 2026)
+
+**Nothing to set up.** When this is merged, Cloudflare redeploys the worker by itself. The new database tables are created automatically the first time they're needed, and the alert keys (VAPID) are made by the worker and kept in the database. No new secrets, no SQL to paste.
+
+Check after the deploy: in the Cloudflare dashboard → Workers & Pages → `marda-club` → Settings → Trigger events, you should see two schedules: `0 6 * * *` and `* * * * *`.
+
+### Alerts (push notifications)
+- Members tap the bell (or the card at the top of the club) → **Turn on alerts**. They get a welcome alert straight away.
+- **Android:** works in Chrome, installed or not.
+- **iPhone (iOS 16.4 or newer):** only after **Share → Add to Home Screen**, then opening Marda from the home screen. The app shows these steps to iPhone users automatically.
+- What sends an alert:
+  - **New arrivals:** sent about 10 minutes after you stop adding pieces, so adding 5 pieces gives one alert, not five.
+  - **Payment confirmed:** as soon as you tap ✅ Confirm payment.
+  - **Hold ends soon:** at 9 AM the day before a hold ends (also sent by the bot in Telegram).
+  - **Back in stock:** when a sold-out piece someone saved becomes free again (after `/stock`, a released or rejected reservation). Members without app alerts get this from the bot instead.
+- Alerts go out at up to 12 a minute (720 an hour) to stay inside the free plan.
+
+### VIP early access (drops)
+- Every new piece shows to VIPs straight away and to everyone else 24 hours later. VIPs see an **Early** badge and when it goes public.
+- Add `| now` to a caption to show a piece to everyone at once: `Gold Hoops | Fashion Jewelry | now`
+- Change the 24 hours with `EARLY_HOURS` in `wrangler.toml` (`0` turns it off).
+- Pieces added before this update are visible to everyone as before.
+
+### Wishlist
+- Members tap **♡ Save to my wishlist** on any piece, or **Notify me when it's back** on a sold-out one. Saved pieces have their own **♥ Saved** filter.
+
+### Gift reservations
+- In **Reserve & pay**, members can tick **🎁 It's a gift** and enter the person's name, phone and an optional note (e.g. gift-wrap).
+- Your Telegram message shows `🎁 Gift: Hana (0911…) picks it up`. The pickup code is the reservation number (e.g. #12). The person gives their name and that code at the stand.
+
+### /stats
+Send `/stats` to the bot: last 7 days' reservations (paid with a Birr total, waiting, rejected, collected, gifts), new members (and how many came from the stand QR), members waiting for approval, how many have alerts on, the 5 most wished-for pieces, and what's sold out or down to 1-2.
+
+### Stand QR code
+`members/print/marda-club-stand-qr.pdf` (A5) and `.png`. It opens `https://club.mardajewelry.com/?join=stand`, which shows a "Welcome to Marda" sign-up screen, and the bot tells you "scanned the stand QR" on each sign-up. **Scan it with your phone before printing** to make sure club.mardajewelry.com opens. To change the text, edit `members/print/poster.html`.
+
+### Photos
+- Every photo shows as a centred square with a small Marda monogram in the corner. Members swipe left and right through a piece's photos (it loops from the last back to the first); the numbers and arrows (on computers) still work.
+- Best results: **square photos, about 1200 × 1200**, with the piece in the middle. Telegram sends the bot photos at up to 1280 px, which is plenty. Anything that isn't square gets its edges trimmed.

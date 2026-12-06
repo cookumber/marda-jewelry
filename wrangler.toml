@@ -30,6 +30,7 @@ PAY_TELEBIRR = "+251 911 101 071"                          # e.g. "0911 101 071 
 PAY_BANKS = ""                                # e.g. "CBE 1000123456789 (Aman ...); Awash 0132...". Separate with ;
 DEPOSIT_PERCENT = "100"                       # 100 = full payment, 30 = 30% deposit
 HOLD_DAYS = "7"                               # days a paid item is held for pickup
+EARLY_HOURS = "24"                            # VIPs see new pieces this many hours before everyone else (0 = off)
 
 # Secrets (set in the Cloudflare dashboard, never commit them):
 #   BOT_TOKEN       from @BotFather
@@ -37,4 +38,5 @@ HOLD_DAYS = "7"                               # days a paid item is held for pic
 #   WEBHOOK_SECRET  any long random text
 
 [triggers]
-crons = ["0 6 * * *"]   # 9:00 AM Addis Ababa: remind the owner about holds that ran out
+# 9:00 AM Addis Ababa: hold reminders. Every minute: new-arrival alerts and the alert queue.
+crons = ["0 6 * * *", "* * * * *"]

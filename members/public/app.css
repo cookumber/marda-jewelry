@@ -49,7 +49,7 @@ button { font: inherit; color: inherit; }
 .viewer { width: min(94vw, 720px); max-height: 94svh; padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--ink-2); color: var(--text); overflow: auto; }
 .viewer::backdrop { background: rgba(0,0,0,.8); }
 .viewer canvas { width: 100%; height: auto; display: block; background: var(--ink-3); }
-.viewer__close { position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 50%; background: rgba(10,9,8,.7); border: 1px solid var(--line); color: var(--gold-light); font-size: 24px; cursor: pointer; }
+.viewer__close { z-index: 3; position: absolute; top: 10px; right: 10px; width: 40px; height: 40px; border-radius: 50%; background: rgba(10,9,8,.7); border: 1px solid var(--line); color: var(--gold-light); font-size: 24px; cursor: pointer; }
 .viewer__body { padding: 20px 20px 24px; display: flex; flex-direction: column; gap: 8px; }
 .viewer__body h2 { font-size: 22px; color: var(--gold-light); }
 .viewer__body .btn { margin-top: 10px; max-width: none; }
@@ -79,3 +79,39 @@ button { font: inherit; color: inherit; }
 .card__stock::before { content: "● "; font-size: 9px; }
 .card__stock.is-low { color: var(--gold-light); }
 .card__stock.is-out { color: var(--muted); }
+
+/* Alerts */
+.bell { position: relative; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--gold-light); cursor: pointer; padding: 0; }
+.bell.is-on { background: var(--gold-grad); color: #1a140b; border-color: transparent; }
+.bell__dot { position: absolute; top: 6px; right: 7px; width: 8px; height: 8px; border-radius: 50%; background: #e7766a; box-shadow: 0 0 0 2px var(--ink); }
+.alerts { position: relative; margin: 14px 16px 0; padding: 18px 18px 16px; border-radius: 16px; border: 1px solid var(--line); background: radial-gradient(120% 140% at 0% 0%, rgba(218,181,116,.16), transparent 60%), var(--ink-2); display: flex; flex-direction: column; gap: 8px; max-width: 1068px; }
+@media (min-width: 1100px) { .alerts { margin: 14px auto 0; } }
+.alerts__title { margin: 0; font-family: "Cinzel", serif; letter-spacing: .06em; font-size: 16px; color: var(--gold-light); padding-right: 30px; }
+.alerts__text { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text); }
+.alerts__steps { margin: 4px 0 2px; padding-left: 20px; font-size: 14px; line-height: 1.9; }
+.alerts__steps b { color: var(--gold-light); font-weight: 500; }
+.alerts__steps svg { vertical-align: -3px; color: #4ea1ff; }
+.alerts .btn { max-width: 260px; min-height: 44px; margin-top: 4px; }
+.alerts .link { align-self: flex-start; padding-left: 0; }
+.alerts__x { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border: 0; background: none; color: var(--muted); font-size: 22px; cursor: pointer; }
+
+/* Wishlist, early access, gifts */
+.wish { gap: 8px; }
+.wish__heart { font-size: 18px; letter-spacing: 0; line-height: 1; }
+.wish.is-on { background: rgba(218,181,116,.12); }
+.wish.is-on .wish__heart { color: #e7766a; }
+.heart { position: absolute; right: 10px; bottom: 12px; font-size: 15px; color: #e7766a; line-height: 1; }
+.badge--early { position: absolute; top: 8px; left: 8px; background: rgba(10,9,8,.82); color: var(--gold-light); border: 1px solid var(--gold); }
+.early { margin: 0; font-size: 13px; color: var(--gold-light); letter-spacing: .02em; }
+.early::before { content: "✦ "; color: var(--gold); }
+.res-form label.check { display: flex; align-items: center; gap: 10px; text-transform: none; letter-spacing: normal; font-size: 15px; color: var(--text); cursor: pointer; }
+.res-form label.check input { width: 20px; height: 20px; padding: 0; accent-color: #dab574; flex: none; }
+.gift { display: grid; gap: 12px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line); }
+.gift .small { text-align: left; margin: 0; max-width: none; }
+
+/* Photo gallery */
+.frame { position: relative; overflow: hidden; aspect-ratio: 1; background: var(--ink-3); touch-action: pan-y; }
+.frame canvas { width: 100%; height: 100%; }
+.arrow { display: none; position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%; background: rgba(10,9,8,.6); border: 1px solid var(--line); color: var(--gold-light); font-size: 28px; line-height: 1; cursor: pointer; }
+.arrow--prev { left: 10px; } .arrow--next { right: 10px; }
+@media (hover: hover) { .frame.is-many .arrow { display: block; } }

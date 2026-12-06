@@ -48,3 +48,15 @@ CREATE TABLE IF NOT EXISTS views (
   ts INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS views_user_ts ON views (user_id, ts);
+
+-- The tables below are also created automatically by the worker on first use
+-- (see ensureClubTables in src/index.js). They're listed here for local testing.
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+  device_id TEXT, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs (user_id);
+CREATE TABLE IF NOT EXISTS push_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  endpoint TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS wishlist (user_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY (user_id, product_id));
+CREATE INDEX IF NOT EXISTS wishlist_product ON wishlist (product_id);
