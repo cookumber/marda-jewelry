@@ -20,8 +20,8 @@
   <!-- Login -->
   <section class="screen" id="s-login" hidden>
     <img class="logo" src="/img/logo.png" alt="Marda Jewelry" width="900" height="629">
-    <h1>Marda Club</h1>
-    <p class="lead">Our full collection is for Marda customers only.</p>
+    <h1 id="login-title">Marda Club</h1>
+    <p class="lead" id="login-lead">Our full collection is for Marda customers only.</p>
     <a class="btn btn--gold" id="tg-link" href="#" target="_blank" rel="noopener">Continue with Telegram</a>
     <p class="small">We'll ask you to share your phone number in Telegram, then we approve you. It usually takes a few minutes during shop hours.</p>
   </section>
@@ -42,8 +42,25 @@
       <img src="/img/monogram.png" alt="" width="24" height="28">
       <span class="bar__name">Marda Club</span>
       <span class="badge" id="tier" hidden>VIP</span>
+      <button class="bell" id="bell" type="button" aria-label="Alerts" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 22a2.5 2.5 0 0 0 2.45-2h-4.9A2.5 2.5 0 0 0 12 22Zm7-6V11a7 7 0 0 0-5.5-6.84V3.5a1.5 1.5 0 0 0-3 0v.66A7 7 0 0 0 5 11v5l-2 2v1h18v-1l-2-2Z"/></svg>
+        <i class="bell__dot" id="bell-dot" hidden></i>
+      </button>
       <button class="link" id="logout" type="button">Log out</button>
     </header>
+    <!-- Alerts: opt-in, iPhone install steps, or turn off -->
+    <div class="alerts" id="alerts" hidden>
+      <button class="alerts__x" id="alerts-x" type="button" aria-label="Close">×</button>
+      <p class="alerts__title" id="alerts-title"></p>
+      <p class="alerts__text" id="alerts-text"></p>
+      <ol class="alerts__steps" id="alerts-steps" hidden>
+        <li>Tap the <b>Share</b> button <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 2 7.5 6.5l1.4 1.4L11 5.8V15h2V5.8l2.1 2.1 1.4-1.4L12 2Zm-7 9v10h14V11h-3v2h1v6H7v-6h1v-2H5Z"/></svg> at the bottom of Safari</li>
+        <li>Choose <b>Add to Home Screen</b></li>
+        <li>Open <b>Marda</b> from your home screen and tap the bell</li>
+      </ol>
+      <button class="btn btn--gold" id="alerts-on" type="button">Turn on alerts</button>
+      <button class="link" id="alerts-off" type="button" hidden>Turn off alerts on this phone</button>
+    </div>
     <div class="chips" id="chips"></div>
     <main class="grid" id="grid"></main>
     <p class="empty" id="empty" hidden>New pieces are on their way ✦</p>
@@ -51,15 +68,21 @@
 
   <dialog class="viewer" id="viewer">
     <button class="viewer__close" type="button" data-close aria-label="Close">×</button>
-    <canvas id="viewer-canvas"></canvas>
+    <div class="frame" id="v-frame">
+      <canvas id="viewer-canvas"></canvas>
+      <button class="arrow arrow--prev" type="button" data-go="-1" aria-label="Previous photo">‹</button>
+      <button class="arrow arrow--next" type="button" data-go="1" aria-label="Next photo">›</button>
+    </div>
     <div class="thumbs" id="v-thumbs"></div>
     <div class="viewer__body">
       <p class="eyebrow" id="v-cat"></p>
       <h2 id="v-name"></h2>
+      <p class="early" id="v-early" hidden></p>
       <p class="price" id="v-price"></p>
       <p class="muted" id="v-note"></p>
       <p class="res-status" id="v-status" hidden></p>
       <button class="btn btn--gold" type="button" id="v-reserve" hidden>Reserve &amp; pay</button>
+      <button class="btn btn--ghost wish" type="button" id="v-wish"><span class="wish__heart">♡</span> <span id="v-wish-text">Save to my wishlist</span></button>
       <form class="res-form" id="res-form" hidden>
         <p class="eyebrow">Reserve this piece</p>
         <p class="res-amount" id="res-amount"></p>
@@ -70,6 +93,19 @@
         <label>Payment screenshot
           <input type="file" id="res-file" accept="image/*" required>
         </label>
+        <label class="check"><input type="checkbox" id="res-gift"> 🎁 It's a gift, someone else will pick it up</label>
+        <div class="gift" id="res-giftbox" hidden>
+          <label>Their name
+            <input id="res-gname" autocomplete="off" maxlength="60" placeholder="e.g. Hana Bekele">
+          </label>
+          <label>Their phone number
+            <input id="res-gphone" type="tel" autocomplete="off" maxlength="16" placeholder="09… or +2519…">
+          </label>
+          <label>Note for us (optional)
+            <input id="res-gnote" autocomplete="off" maxlength="200" placeholder="e.g. Please gift-wrap it">
+          </label>
+          <p class="small">We hold it in their name. They give their name and the pickup code at the stand.</p>
+        </div>
         <p class="res-error" id="res-error" hidden></p>
         <button class="btn btn--gold" type="submit" id="res-submit">Send for confirmation</button>
         <p class="small" id="res-note"></p>

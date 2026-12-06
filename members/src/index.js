@@ -1,6 +1,8 @@
 /* Marda Club worker: login through Telegram, approvals by the owner, tiers,
    device limits, members-only photos and scraper alerts. */
 
+import { vapidKeys, sendPush, validEndpoint } from "./push.js";
+
 const DAY = 86400;
 const now = () => Math.floor(Date.now() / 1000);
 const rid = (n = 24) => {
@@ -33,6 +35,10 @@ export default {
       if (p.startsWith("/api/photo/")) return photo(s, decodeURIComponent(p.slice(11)), env);
       if (p === "/api/pay-info") return payInfo(env);
       if (p === "/api/reserve" && req.method === "POST") return reserve(s, req, env);
+      if (p === "/api/push/key") return json({ key: (await vapidKeys(env)).pub });
+      if (p === "/api/push/subscribe" && req.method === "POST") return pushSubscribe(s, req, env);
+      if (p === "/api/push/unsubscribe" && req.method === "POST") return pushUnsubscribe(s, req, env);
+      if (p === "/api/wish" && req.method === "POST") return wish(s, req, env);
       return json({ error: "not found" }, 404);
     } catch (e) {
       console.error(e);
@@ -40,22 +46,248 @@ export default {
     }
   },
 
-  // Daily (see [triggers] in wrangler.toml): remind the owner about holds that have run out.
+  // See [triggers] in wrangler.toml.
   async scheduled(event, env) {
-    await ensureReservationTables(env);
-    const { results } = await env.DB.prepare(
-      `SELECT r.id, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
-       JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
-       WHERE r.status = 'confirmed' AND r.hold_until < ?`
-    ).bind(now()).all();
-    for (const r of results) {
-      await notifyAdmins(env, {
-        text: `⏰ Hold ended: ${r.pname} for ${who(r)}. Did they collect it?`,
-        reply_markup: resButtons(r.id, "confirmed"),
-      });
-    }
+    await ensureClubTables(env);
+    if (event.cron === "0 6 * * *") return dailyHolds(env);
+    // Every minute: announce new pieces, then send queued alerts.
+    await announceDrops(env);
+    await flushPush(env, 12); // about 0.7 ms CPU each: stays inside the free plan's 10 ms
   },
 };
+
+/* 9:00 AM Addis Ababa: tell members whose hold ends within a day, and remind
+   the owner about holds that have run out. */
+async function dailyHolds(env) {
+  const t = now();
+  const { results: soon } = await env.DB.prepare(
+    `SELECT r.id, r.user_id, r.hold_until, r.gift_name, p.name pname, u.tg_id FROM reservations r
+     JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
+     WHERE r.status = 'confirmed' AND r.reminded = 0 AND r.hold_until >= ? AND r.hold_until < ?`
+  ).bind(t, t + 36 * 3600).all();
+  for (const r of soon) {
+    const when = fmtDay(r.hold_until);
+    const forWho = r.gift_name ? ` for ${r.gift_name}` : "";
+    await pushUser(env, r.user_id, {
+      title: "Your hold ends soon",
+      body: `${r.pname}${forWho} is held until ${when}. Pick it up at the stand in Megenagna.`,
+      url: "/?mine=1", tag: "hold-" + r.id,
+    });
+    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `⏰ Reminder: ${r.pname}${forWho} is held for you until ${when}. See you at the stand in Megenagna ✦` });
+    await env.DB.prepare("UPDATE reservations SET reminded = 1 WHERE id = ?").bind(r.id).run();
+  }
+
+  const { results } = await env.DB.prepare(
+    `SELECT r.id, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
+     JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
+     WHERE r.status = 'confirmed' AND r.hold_until < ?`
+  ).bind(t).all();
+  for (const r of results) {
+    await notifyAdmins(env, {
+      text: `⏰ Hold ended: ${r.pname} for ${who(r)}. Did they collect it?`,
+      reply_markup: resButtons(r.id, "confirmed"),
+    });
+  }
+}
+
+const fmtDay = (ts) => new Date(ts * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "Africa/Addis_Ababa" });
+const fmtTime = (ts) => new Date(ts * 1000).toLocaleString("en-GB", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Africa/Addis_Ababa" });
+const earlyHours = (env) => Math.max(0, parseInt(env.EARLY_HOURS ?? "24", 10) || 0);
+
+/* ---------------- Club tables (created on first use, nothing to run by hand) ---------------- */
+
+let clubTablesReady = false;
+async function ensureClubTables(env) {
+  if (clubTablesReady) return;
+  await ensureReservationTables(env);
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_subs (endpoint TEXT PRIMARY KEY, user_id INTEGER NOT NULL,
+      device_id TEXT, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL)`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs (user_id)"),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS push_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT,
+      endpoint TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS wishlist (user_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+      created_at INTEGER NOT NULL, PRIMARY KEY (user_id, product_id))`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS wishlist_product ON wishlist (product_id)"),
+  ]);
+  const cols = [
+    // Drops: when non-VIP members can see a piece. NULL = always (pieces added before drops existed).
+    "ALTER TABLE products ADD COLUMN public_at INTEGER",
+    // Existing pieces count as already announced, so nothing is sent for them.
+    "ALTER TABLE products ADD COLUMN vip_announced INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE products ADD COLUMN public_announced INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE products ADD COLUMN out_since INTEGER",
+    "ALTER TABLE reservations ADD COLUMN gift_name TEXT",
+    "ALTER TABLE reservations ADD COLUMN gift_phone TEXT",
+    "ALTER TABLE reservations ADD COLUMN gift_note TEXT",
+    "ALTER TABLE reservations ADD COLUMN reminded INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE login_tokens ADD COLUMN src TEXT",
+    "ALTER TABLE users ADD COLUMN source TEXT",
+  ];
+  for (const c of cols) { try { await env.DB.prepare(c).run(); } catch (e) { /* already there */ } }
+  clubTablesReady = true;
+}
+
+/* Can this member see this piece? VIPs see everything (and new pieces early). */
+function canSee(s, p, t = now()) {
+  const rank = TIER_RANK[s.tier] || 1;
+  if ((TIER_RANK[p.min_tier] || 1) > rank) return false;
+  if (rank >= TIER_RANK.vip) return true;
+  return p.public_at == null || p.public_at <= t;
+}
+
+/* ---------------- Push notifications ---------------- */
+
+async function pushSubscribe(s, req, env) {
+  await ensureClubTables(env);
+  const { subscription: sub } = await req.json().catch(() => ({}));
+  if (!sub || !sub.endpoint || !sub.keys || !sub.keys.p256dh || !sub.keys.auth || !validEndpoint(sub.endpoint, env)) {
+    return json({ error: "subscription" }, 400);
+  }
+  const existed = await env.DB.prepare("SELECT user_id FROM push_subs WHERE endpoint = ?").bind(sub.endpoint).first();
+  await env.DB.prepare(
+    `INSERT INTO push_subs (endpoint, user_id, device_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, device_id = excluded.device_id,
+       p256dh = excluded.p256dh, auth = excluded.auth`
+  ).bind(sub.endpoint, s.id, s.device_id, String(sub.keys.p256dh), String(sub.keys.auth), now()).run();
+  // A welcome alert, so the member sees right away that it works.
+  if (!existed || existed.user_id !== s.id) await pushUser(env, s.id, { title: "Alerts are on ✦", body: "We'll tell you about new arrivals and your reservations.", url: "/", tag: "welcome" }, sub.endpoint);
+  return json({ ok: true });
+}
+
+async function pushUnsubscribe(s, req, env) {
+  await ensureClubTables(env);
+  const { endpoint } = await req.json().catch(() => ({}));
+  if (endpoint) await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?").bind(String(endpoint), s.id).run();
+  return json({ ok: true });
+}
+
+async function deliver(env, sub, payload) {
+  try {
+    const status = await sendPush(env, sub, payload);
+    if (status === 404 || status === 410 || status === 403) {
+      await env.DB.prepare("DELETE FROM push_subs WHERE endpoint = ?").bind(sub.endpoint).run();
+    } else if (status >= 300) {
+      console.log("push", status, new URL(sub.endpoint).host);
+    }
+  } catch (e) { console.error("push", e); }
+}
+
+/* Send to one member's phones right away (a member has at most a few). */
+async function pushUser(env, userId, payload, onlyEndpoint) {
+  await ensureClubTables(env);
+  const { results } = await env.DB.prepare("SELECT * FROM push_subs WHERE user_id = ?").bind(userId).all();
+  for (const sub of results) if (!onlyEndpoint || sub.endpoint === onlyEndpoint) await deliver(env, sub, payload);
+}
+
+/* Alerts for many members go into a queue that the every-minute job sends
+   (the free plan allows 10 ms of CPU and 50 outgoing requests per run; 12 a minute is 720 an hour). userSql selects user ids. */
+async function queuePush(env, userSql, binds, payload) {
+  await env.DB.prepare(
+    `INSERT INTO push_outbox (endpoint, payload, created_at)
+     SELECT endpoint, ?, ? FROM push_subs WHERE user_id IN (${userSql})`
+  ).bind(JSON.stringify(payload), now(), ...binds).run();
+}
+
+async function flushPush(env, max) {
+  const { results } = await env.DB.prepare(
+    `SELECT o.id, o.payload, s.endpoint, s.p256dh, s.auth FROM push_outbox o
+     JOIN push_subs s ON s.endpoint = o.endpoint ORDER BY o.id LIMIT ?`
+  ).bind(max).all();
+  if (results.length) {
+    // Take them off the queue first, so an overlapping run can't send them twice.
+    await env.DB.prepare(`DELETE FROM push_outbox WHERE id IN (${results.map(() => "?").join(",")})`).bind(...results.map((r) => r.id)).run();
+  }
+  for (const r of results) await deliver(env, r, JSON.parse(r.payload));
+  // Drop leftovers for phones that unsubscribed, and anything older than a day.
+  await env.DB.prepare("DELETE FROM push_outbox WHERE created_at < ? OR endpoint NOT IN (SELECT endpoint FROM push_subs)").bind(now() - DAY).run();
+}
+
+/* Drops: a new piece goes to VIPs first, and to everyone else EARLY_HOURS later.
+   Alerts wait until the owner has stopped adding pieces for 10 minutes, so a
+   batch of new pieces becomes one alert. */
+async function announceDrops(env) {
+  const t = now();
+  const quiet = await env.DB.prepare("SELECT MAX(created_at) last FROM products WHERE vip_announced = 0 OR public_announced = 0").first();
+  if (!quiet || !quiet.last || quiet.last > t - 600) return;
+
+  const { results: vipNew } = await env.DB.prepare(
+    "SELECT id, name, min_tier, public_at FROM products WHERE vip_announced = 0 AND hidden = 0 ORDER BY id DESC"
+  ).all();
+  if (vipNew.length) {
+    const early = vipNew.filter((p) => p.min_tier !== "vip" && p.public_at > t);
+    const one = vipNew.length === 1;
+    await queuePush(env, "SELECT id FROM users WHERE status = 'approved' AND tier = 'vip'", [], {
+      title: early.length ? "✦ VIP early access" : "✦ New at Marda",
+      body: (one ? vipNew[0].name : `${vipNew.length} new pieces`) +
+        (early.length ? `, just for you before everyone else (${earlyHours(env)}h head start).` : " just arrived."),
+      url: one ? `/?p=${vipNew[0].id}` : "/?new=1", tag: "drop-vip",
+    });
+    await env.DB.prepare(`UPDATE products SET vip_announced = 1 WHERE id IN (${vipNew.map(() => "?").join(",")})`).bind(...vipNew.map((p) => p.id)).run();
+  }
+
+  const { results: pubNew } = await env.DB.prepare(
+    `SELECT id, name FROM products WHERE public_announced = 0 AND hidden = 0 AND min_tier = 'customer'
+     AND (public_at IS NULL OR public_at <= ?) ORDER BY id DESC`
+  ).bind(t).all();
+  if (pubNew.length) {
+    const one = pubNew.length === 1;
+    await queuePush(env, "SELECT id FROM users WHERE status = 'approved' AND tier != 'vip'", [], {
+      title: "✦ New at Marda",
+      body: one ? `${pubNew[0].name} just arrived. Take a look before it's gone.` : `${pubNew.length} new pieces just arrived. Take a look before they're gone.`,
+      url: one ? `/?p=${pubNew[0].id}` : "/?new=1", tag: "drop",
+    });
+    await env.DB.prepare(`UPDATE products SET public_announced = 1 WHERE id IN (${pubNew.map(() => "?").join(",")})`).bind(...pubNew.map((p) => p.id)).run();
+  }
+  // VIP-only pieces never go public.
+  await env.DB.prepare("UPDATE products SET public_announced = 1 WHERE public_announced = 0 AND min_tier = 'vip'").run();
+}
+
+/* ---------------- Wishlist and back-in-stock ---------------- */
+
+async function wish(s, req, env) {
+  await ensureClubTables(env);
+  const { productId, on } = await req.json().catch(() => ({}));
+  const p = await env.DB.prepare("SELECT * FROM products WHERE id = ? AND hidden = 0").bind(+productId).first();
+  if (!p || !canSee(s, p)) return json({ error: "not found" }, 404);
+  if (on) {
+    await env.DB.prepare("INSERT OR IGNORE INTO wishlist (user_id, product_id, created_at) VALUES (?, ?, ?)").bind(s.id, p.id, now()).run();
+    await stockChanged(env, p.id, true); // remember it's sold out, so the member hears when it's back
+  } else {
+    await env.DB.prepare("DELETE FROM wishlist WHERE user_id = ? AND product_id = ?").bind(s.id, p.id).run();
+  }
+  return json({ ok: true });
+}
+
+/* Call after anything that changes what's free to reserve. When a sold-out piece
+   becomes available again, everyone who saved it gets an alert. */
+async function stockChanged(env, productId, quiet) {
+  await ensureClubTables(env);
+  const p = await env.DB.prepare(
+    `SELECT p.*, (SELECT COUNT(*) FROM reservations r WHERE r.product_id = p.id AND r.status IN ('pending','confirmed')) held
+     FROM products p WHERE p.id = ?`
+  ).bind(productId).first();
+  if (!p) return;
+  const free = Math.max(0, (p.stock ?? 1) - p.held);
+  if (free <= 0 && !p.out_since) {
+    await env.DB.prepare("UPDATE products SET out_since = ? WHERE id = ?").bind(now(), p.id).run();
+  } else if (free > 0 && p.out_since) {
+    await env.DB.prepare("UPDATE products SET out_since = NULL WHERE id = ?").bind(p.id).run();
+    if (quiet || p.hidden) return;
+    const fans = `SELECT w.user_id FROM wishlist w JOIN users u ON u.id = w.user_id
+       WHERE w.product_id = ? AND u.status = 'approved' AND (? = 'customer' OR u.tier = 'vip')
+       AND (u.tier = 'vip' OR ? IS NULL OR ? <= ?)`;
+    const binds = [p.id, p.min_tier, p.public_at, p.public_at, now()];
+    const body = `${p.name} is available again${free === 1 ? ", only one" : ""}. Reserve it before it's gone.`;
+    await queuePush(env, fans, binds, { title: "Back in stock ✦", body, url: `/?p=${p.id}`, tag: "stock-" + p.id, urgent: true });
+    await flushPush(env, 8);
+    // Members without app alerts hear it from the bot instead.
+    const { results: noPush } = await env.DB.prepare(
+      `SELECT tg_id FROM users WHERE id IN (${fans}) AND id NOT IN (SELECT user_id FROM push_subs) LIMIT 15`
+    ).bind(...binds).all();
+    for (const u of noPush) await tg(env, "sendMessage", { chat_id: u.tg_id, text: `✦ Back in stock: ${body}\nOpen Marda Club: ${env.CLUB_URL || "https://club.mardajewelry.com"}/?p=${p.id}` });
+  }
+}
 
 /* ---------------- Sessions ---------------- */
 
@@ -79,7 +311,12 @@ async function session(req, env) {
 
 async function logout(req, env) {
   const sid = cookie(req, "sid");
-  if (sid) await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(sid).run();
+  if (sid) {
+    const row = await env.DB.prepare("SELECT device_id FROM sessions WHERE id = ?").bind(sid).first();
+    await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(sid).run();
+    // No more alerts to a phone that logged out.
+    if (row) { await ensureClubTables(env); await env.DB.prepare("DELETE FROM push_subs WHERE device_id = ?").bind(row.device_id).run(); }
+  }
   return json({ ok: true }, 200, { "set-cookie": "sid=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax" });
 }
 
@@ -90,11 +327,12 @@ async function logout(req, env) {
    3. Owner approves in Telegram. App polls /api/auth/status and gets a session. */
 
 async function authStart(req, env) {
-  const { deviceId } = await req.json().catch(() => ({}));
+  const { deviceId, src } = await req.json().catch(() => ({}));
   if (!deviceId || !/^[a-f0-9]{32}$/.test(deviceId)) return json({ error: "device" }, 400);
   const token = rid(12);
-  await env.DB.prepare("INSERT INTO login_tokens (token, device_id, created_at) VALUES (?, ?, ?)")
-    .bind(token, deviceId, now()).run();
+  await ensureClubTables(env);
+  await env.DB.prepare("INSERT INTO login_tokens (token, device_id, created_at, src) VALUES (?, ?, ?, ?)")
+    .bind(token, deviceId, now(), src ? String(src).replace(/[^a-z0-9_-]/gi, "").slice(0, 20) : null).run();
   await env.DB.prepare("DELETE FROM login_tokens WHERE created_at < ?").bind(now() - DAY).run();
   return json({ token, bot: env.BOT_USERNAME, link: `https://t.me/${env.BOT_USERNAME}?start=${token}` });
 }
@@ -150,11 +388,14 @@ async function ensureDevice(env, user, deviceId) {
 /* ---------------- Members content ---------------- */
 
 async function catalog(s, env) {
-  const rank = TIER_RANK[s.tier] || 1;
+  await ensureClubTables(env);
+  const t = now();
   const { results } = await env.DB.prepare(
-    "SELECT id, name, category, price, note, min_tier, photo_key, created_at FROM products WHERE hidden = 0 ORDER BY id DESC"
+    "SELECT id, name, category, price, note, min_tier, photo_key, created_at, public_at FROM products WHERE hidden = 0 ORDER BY id DESC"
   ).all();
-  const items = results.filter((r) => (TIER_RANK[r.min_tier] || 1) <= rank);
+  const items = results.filter((r) => canSee(s, r, t));
+  const { results: wished } = await env.DB.prepare("SELECT product_id FROM wishlist WHERE user_id = ?").bind(s.id).all();
+  const wishSet = new Set(wished.map((w) => w.product_id));
   await ensureAlbumTables(env);
   const { results: extra } = await env.DB.prepare(
     "SELECT a.product_id, p.photo_key FROM product_albums a JOIN album_photos p ON p.media_group = a.media_group ORDER BY p.created_at"
@@ -163,7 +404,7 @@ async function catalog(s, env) {
   for (const e of extra) (byId[e.product_id] = byId[e.product_id] || []).push(e.photo_key);
   await ensureReservationTables(env);
   const { results: mine } = await env.DB.prepare(
-    "SELECT product_id, status, hold_until FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
+    "SELECT id, product_id, status, hold_until, gift_name FROM reservations WHERE user_id = ? AND status IN ('pending','confirmed')"
   ).bind(s.id).all();
   const mineBy = {};
   for (const r of mine) mineBy[r.product_id] = r;
@@ -172,23 +413,28 @@ async function catalog(s, env) {
     it.available = avail[it.id] ?? 0;
     if (it.available <= 0) it.reserved = true;
     const r = mineBy[it.id];
-    if (r) it.my_reservation = { status: r.status, hold_until: r.hold_until };
+    if (r) it.my_reservation = { id: r.id, status: r.status, hold_until: r.hold_until, gift_name: r.gift_name || null };
+    it.wished = wishSet.has(it.id);
+    // VIP early access: still hidden from everyone else until public_at.
+    if (it.min_tier !== "vip" && it.public_at > t) it.early_until = it.public_at;
+    delete it.public_at;
     it.photos = [it.photo_key].concat((byId[it.id] || []).filter((k) => k !== it.photo_key));
   }
-  return json({ me: { name: s.name, phone: s.phone, tier: s.tier }, items });
+  return json({ me: { name: s.name, phone: s.phone, tier: s.tier }, items, early_hours: earlyHours(env) });
 }
 
 async function photo(s, key, env) {
   await ensureAlbumTables(env);
+  await ensureClubTables(env);
   const p = await env.DB.prepare(
-    `SELECT min_tier FROM products WHERE photo_key = ? AND hidden = 0
+    `SELECT min_tier, public_at FROM products WHERE photo_key = ? AND hidden = 0
      UNION ALL
-     SELECT pr.min_tier FROM album_photos ap
+     SELECT pr.min_tier, pr.public_at FROM album_photos ap
        JOIN product_albums pa ON pa.media_group = ap.media_group
        JOIN products pr ON pr.id = pa.product_id AND pr.hidden = 0
      WHERE ap.photo_key = ? LIMIT 1`
   ).bind(key, key).first();
-  if (!p || (TIER_RANK[p.min_tier] || 1) > (TIER_RANK[s.tier] || 1)) return json({ error: "not found" }, 404);
+  if (!p || !canSee(s, p)) return json({ error: "not found" }, 404);
 
   // Scraper alert: too many photo views in 10 minutes pauses the account and tells the owner.
   // The owner's own account is never counted.
@@ -298,12 +544,14 @@ async function onMessage(m, env) {
     await env.DB.prepare("INSERT INTO users (tg_id, name, phone, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(tg_id) DO UPDATE SET phone = excluded.phone")
       .bind(m.from.id, name, phone, now()).run();
     const u = await env.DB.prepare("SELECT * FROM users WHERE tg_id = ?").bind(m.from.id).first();
+    await ensureClubTables(env);
     const t = await env.DB.prepare("SELECT * FROM login_tokens WHERE tg_id = ? ORDER BY created_at DESC LIMIT 1").bind(m.from.id).first();
     const dev = t ? await ensureDevice(env, u, t.device_id) : "none";
+    if (t && t.src && !u.source) await env.DB.prepare("UPDATE users SET source = ? WHERE id = ?").bind(t.src, u.id).run();
 
     if (u.status === "pending") {
       await notifyAdmins(env, {
-        text: `✨ New sign-up: ${who(u)}${m.from.username ? " @" + m.from.username : ""}`,
+        text: `✨ New sign-up: ${who(u)}${m.from.username ? " @" + m.from.username : ""}${t && t.src === "stand" ? " · scanned the stand QR" : ""}`,
         reply_markup: { inline_keyboard: [[
           { text: "Approve", callback_data: `u:${u.id}:approve` },
           { text: "Approve as VIP", callback_data: `u:${u.id}:vip` },
@@ -351,15 +599,19 @@ async function onMessage(m, env) {
   if (m.photo) return addProduct(m, env);
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
-      "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n\n" +
-      "/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n" +
+      `New pieces show to VIPs first and to everyone ${earlyHours(env)}h later. Add | now to show one to everyone straight away.\n\n` +
+      "/stats  this week's sales dashboard\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
       (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
+  if (text === "/stats") return stats(chat, env);
   if (text === "/list") {
     await ensureReservationTables(env);
     const avail = await availability(env);
-    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock FROM products ORDER BY id DESC LIMIT 30").all();
-    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
+    await ensureClubTables(env);
+    const t = now();
+    const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at FROM products ORDER BY id DESC LIMIT 30").all();
+    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
   }
   if ((mm = text.match(/^\/(hide|show) (\d+)/))) {
     await env.DB.prepare("UPDATE products SET hidden = ? WHERE id = ?").bind(mm[1] === "hide" ? 1 : 0, +mm[2]).run();
@@ -373,25 +625,27 @@ async function onMessage(m, env) {
   if ((mm = text.match(/^\/stock (\d+) (\d+)/))) {
     await ensureReservationTables(env);
     const r = await env.DB.prepare("UPDATE products SET stock = ? WHERE id = ?").bind(+mm[2], +mm[1]).run();
+    if (r.meta.changes) await stockChanged(env, +mm[1]);
     return tg(env, "sendMessage", { chat_id: chat, text: r.meta.changes ? `#${mm[1]} now has ${mm[2]} in stock.` : `No piece #${mm[1]}.` });
   }
   if ((mm = text.match(/^\/sold (\d+)/))) {
     await ensureReservationTables(env);
     await env.DB.prepare("UPDATE products SET stock = MAX(0, stock - 1) WHERE id = ?").bind(+mm[1]).run();
+    await stockChanged(env, +mm[1]);
     const p = await env.DB.prepare("SELECT name, stock FROM products WHERE id = ?").bind(+mm[1]).first();
     return tg(env, "sendMessage", { chat_id: chat, text: p ? `Sold one ${p.name}. ${p.stock} left.` : `No piece #${mm[1]}.` });
   }
   if (text === "/reservations") {
-    await ensureReservationTables(env);
+    await ensureClubTables(env);
     const { results } = await env.DB.prepare(
-      `SELECT r.id, r.status, r.txn, r.hold_until, p.name pname, u.name, u.phone FROM reservations r
+      `SELECT r.id, r.status, r.txn, r.hold_until, r.gift_name, r.gift_phone, p.name pname, u.name, u.phone FROM reservations r
        JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id
        WHERE r.status IN ('pending','confirmed') ORDER BY r.id DESC`
     ).all();
     if (!results.length) return tg(env, "sendMessage", { chat_id: chat, text: "No open reservations." });
     for (const r of results) {
       await tg(env, "sendMessage", { chat_id: chat,
-        text: `#${r.id} ${r.pname} · ${who(r)} · ${r.status === "pending" ? "waiting for you (txn " + r.txn + ")" : "held"}`,
+        text: `#${r.id} ${r.pname} · ${who(r)}${r.gift_name ? ` · 🎁 for ${r.gift_name} (${r.gift_phone})` : ""} · ${r.status === "pending" ? "waiting for you (txn " + r.txn + ")" : "held"}`,
         reply_markup: resButtons(r.id, r.status) });
     }
     return;
@@ -451,17 +705,27 @@ async function addProduct(m, env) {
   }
 
   const vip = parts.some((x) => x.toLowerCase() === "vip");
+  // "now" skips VIP early access for this piece.
+  const nowFlag = parts.findIndex((x) => /^(now|no early)$/i.test(x));
+  if (nowFlag > 0) parts.splice(nowFlag, 1);
   const stockRe = /^(?:stock|qty|x)\s*(\d+)$|^(\d+)\s*(?:pcs?|pieces|in stock)$/i;
   const stockPart = parts.find((x) => stockRe.test(x));
   const stockM = stockPart ? stockPart.match(stockRe) : null;
   const stock = stockM ? parseInt(stockM[1] || stockM[2], 10) : 1;
   const rest = parts.filter((x) => x.toLowerCase() !== "vip" && x !== stockPart);
-  await ensureReservationTables(env);
+  await ensureClubTables(env);
+  const t = now();
+  const early = vip || nowFlag > 0 ? 0 : earlyHours(env);
+  const publicAt = t + early * 3600;
   const r = await env.DB.prepare(
-    "INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id"
-  ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, stock, now()).first();
+    `INSERT INTO products (name, category, price, min_tier, photo_key, stock, created_at, public_at, vip_announced, public_announced)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?) RETURNING id`
+  ).bind(rest[0], rest[1] || "", rest[2] || "", vip ? "vip" : "customer", key, stock, t, publicAt, vip ? 1 : 0).first();
+  const drop = vip ? "VIP only. VIPs get an alert in about 10 minutes."
+    : early ? `VIPs see it now (alert in about 10 minutes), everyone else from ${fmtTime(publicAt)}.`
+    : "Everyone sees it now. Alert goes out in about 10 minutes.";
   if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
-  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${vip ? " (VIP only)" : ""}${group ? " with all album photos" : ""} ✦` });
+  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${group ? " with all album photos" : ""} ✦\n${drop}` });
 }
 
 /* ---------------- Reservations ----------------
@@ -525,16 +789,24 @@ function resButtons(id, status) {
 
 async function reserve(s, req, env) {
   if (!payEnabled(env)) return json({ error: "disabled" }, 400);
-  await ensureReservationTables(env);
+  await ensureClubTables(env);
   const form = await req.formData();
   const productId = parseInt(form.get("productId"), 10);
   const txn = String(form.get("txn") || "").trim().slice(0, 80);
   const file = form.get("proof");
   if (!productId || !txn) return json({ error: "Please enter the transaction number." }, 400);
   if (!file || typeof file === "string" || file.size > 4 * 1024 * 1024) return json({ error: "Please attach the payment screenshot." }, 400);
+  // Gift: someone else picks it up.
+  const gift = form.get("gift") === "1";
+  const giftName = gift ? String(form.get("giftName") || "").trim().slice(0, 60) : "";
+  const giftPhone = gift ? String(form.get("giftPhone") || "").replace(/[^\d+]/g, "").slice(0, 16) : "";
+  const giftNote = gift ? String(form.get("giftNote") || "").trim().slice(0, 200) : "";
+  if (gift && (!giftName || giftPhone.replace(/\D/g, "").length < 9)) {
+    return json({ error: "Please enter the name and phone number of the person picking it up." }, 400);
+  }
 
   const p = await env.DB.prepare("SELECT * FROM products WHERE id = ? AND hidden = 0").bind(productId).first();
-  if (!p || (TIER_RANK[p.min_tier] || 1) > (TIER_RANK[s.tier] || 1)) return json({ error: "not found" }, 404);
+  if (!p || !canSee(s, p)) return json({ error: "not found" }, 404);
   const avail = await availability(env);
   if ((avail[productId] ?? 0) <= 0) return json({ error: "Sorry, this piece has just sold out." }, 409);
   const already = await env.DB.prepare("SELECT id FROM reservations WHERE product_id = ? AND user_id = ? AND status IN ('pending','confirmed')").bind(productId, s.id).first();
@@ -547,10 +819,13 @@ async function reserve(s, req, env) {
   await env.PHOTOS.put(proofKey, buf);
   const amount = amountFor(env, p.price);
   const r = await env.DB.prepare(
-    "INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id"
-  ).bind(productId, s.id, txn, proofKey, amount, now()).first();
+    `INSERT INTO reservations (product_id, user_id, txn, proof_key, amount, created_at, gift_name, gift_phone, gift_note)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`
+  ).bind(productId, s.id, txn, proofKey, amount, now(), giftName || null, giftPhone || null, giftNote || null).first();
+  await stockChanged(env, productId);
 
-  const caption = `🧾 Reservation #${r.id}\nTxn: ${txn}\n${p.name}${amount ? " · " + amount : ""}\nFrom ${who(s)}\n\nCheck the transaction in your Telebirr/bank app before confirming.`;
+  const giftLine = gift ? `\n🎁 Gift: ${giftName} (${giftPhone}) picks it up${giftNote ? `\nNote: ${giftNote}` : ""}` : "";
+  const caption = `🧾 Reservation #${r.id}\nTxn: ${txn}\n${p.name}${amount ? " · " + amount : ""}\nFrom ${who(s)}${giftLine}\n\nCheck the transaction in your Telebirr/bank app before confirming.`;
   if (env.TG_LOG) {
     console.log("TG sendPhoto", caption);
   } else {
@@ -573,13 +848,18 @@ async function onReservationButton(q, env, id, action) {
      JOIN products p ON p.id = r.product_id JOIN users u ON u.id = r.user_id WHERE r.id = ?`
   ).bind(+id).first();
   if (!r) return "Reservation not found";
+  await ensureClubTables(env);
   const days = parseInt(env.HOLD_DAYS || "3", 10) || 3;
   if (action === "ok") {
     if (r.status !== "pending") return `#${r.id} was already ${r.status}`;
     const until = now() + days * DAY;
     await env.DB.prepare("UPDATE reservations SET status = 'confirmed', hold_until = ? WHERE id = ?").bind(until, r.id).run();
-    const date = new Date(until * 1000).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "Africa/Addis_Ababa" });
-    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `✦ Payment confirmed! ${r.pname} is held for you until ${date}. See you at the stand in Megenagna.` });
+    const date = fmtDay(until);
+    const pickup = r.gift_name
+      ? `${r.gift_name} can pick it up at the stand in Megenagna until ${date}. They just give the name and pickup code #${r.id}.`
+      : `It's held for you until ${date}. See you at the stand in Megenagna.`;
+    await tg(env, "sendMessage", { chat_id: r.tg_id, text: `✦ Payment confirmed! ${r.pname}${r.gift_name ? " (gift)" : ""}. ${pickup}` });
+    await pushUser(env, r.user_id, { title: "Payment confirmed ✦", body: `${r.pname}: ${pickup}`, url: "/?mine=1", tag: "res-" + r.id, urgent: true });
     await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id, reply_markup: resButtons(r.id, "confirmed") });
     await notifyAdmins(env, { text: `${q.from.first_name || "A manager"}: confirmed payment for #${r.id} ${r.pname} (${who(r)}). Held until ${date}.` }, q.from.id);
     return null;
@@ -590,10 +870,11 @@ async function onReservationButton(q, env, id, action) {
   const stmts = [env.DB.prepare("UPDATE reservations SET status = ? WHERE id = ?").bind(map[action], r.id)];
   if (action === "done") stmts.push(env.DB.prepare("UPDATE products SET stock = MAX(0, stock - 1) WHERE id = ?").bind(r.product_id));
   await env.DB.batch(stmts);
+  await stockChanged(env, r.product_id);
   if (action === "no") {
     await tg(env, "sendMessage", { chat_id: r.tg_id, text: `We couldn't confirm the payment for ${r.pname}. Please call us on +251 911 101 071 and we'll sort it out.` });
   }
-  return `#${r.id} ${r.pname} for ${who(r)}: ${map[action]}`;
+  return `#${r.id} ${r.pname} for ${who(r)}${r.gift_name ? ` (gift for ${r.gift_name}, ${r.gift_phone})` : ""}: ${map[action]}`;
 }
 
 async function onButton(q, env) {
@@ -661,4 +942,63 @@ async function onButton(q, env) {
   await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Done" });
   if (result && !result.includes("was already")) await tellOthers(result);
   return tg(env, "editMessageText", { chat_id: q.message.chat.id, message_id: q.message.message_id, text: result });
+}
+
+/* ---------------- /stats: the owner's dashboard in Telegram ---------------- */
+
+async function stats(chat, env) {
+  await ensureClubTables(env);
+  const t = now();
+  const since = t - 7 * DAY;
+  const one = (sql, ...b) => env.DB.prepare(sql).bind(...b).first();
+  const all = async (sql, ...b) => (await env.DB.prepare(sql).bind(...b).all()).results;
+
+  const res = await all("SELECT status, amount FROM reservations WHERE created_at >= ?", since);
+  const count = (st) => res.filter((r) => st.includes(r.status)).length;
+  const paid = res.filter((r) => r.status === "confirmed" || r.status === "collected");
+  const birr = paid.reduce((n, r) => n + (parseFloat(String(r.amount || "").replace(/,/g, "").match(/[\d.]+/)?.[0]) || 0), 0);
+  const gifts = (await one("SELECT COUNT(*) n FROM reservations WHERE created_at >= ? AND gift_name IS NOT NULL", since)).n;
+  const held = (await one("SELECT COUNT(*) n FROM reservations WHERE status = 'confirmed'")).n;
+  const waiting = (await one("SELECT COUNT(*) n FROM reservations WHERE status = 'pending'")).n;
+
+  const newMembers = (await one("SELECT COUNT(*) n FROM users WHERE created_at >= ? AND phone IS NOT NULL", since)).n;
+  const fromStand = (await one("SELECT COUNT(*) n FROM users WHERE created_at >= ? AND phone IS NOT NULL AND source = 'stand'", since)).n;
+  const pendingMembers = (await one("SELECT COUNT(*) n FROM users WHERE status = 'pending' AND phone IS NOT NULL")).n;
+  const members = await one("SELECT COUNT(*) n, SUM(tier = 'vip') vip FROM users WHERE status = 'approved'");
+  const alertsOn = (await one("SELECT COUNT(DISTINCT user_id) n FROM push_subs")).n;
+
+  const wished = await all(
+    `SELECT p.id, p.name, COUNT(*) n FROM wishlist w JOIN products p ON p.id = w.product_id
+     WHERE p.hidden = 0 GROUP BY p.id ORDER BY n DESC, p.id DESC LIMIT 5`);
+  const avail = await availability(env);
+  const prods = await all("SELECT id, name, stock FROM products WHERE hidden = 0 ORDER BY id DESC");
+  const out = prods.filter((p) => (avail[p.id] ?? 0) <= 0);
+  const low = prods.filter((p) => (avail[p.id] ?? 0) > 0 && avail[p.id] <= 2);
+  const wishN = Object.fromEntries((await all("SELECT product_id, COUNT(*) n FROM wishlist GROUP BY product_id")).map((r) => [r.product_id, r.n]));
+  const line = (p) => `  #${p.id} ${p.name}${wishN[p.id] ? ` (♥ ${wishN[p.id]})` : ""}`;
+  const cap = (list) => list.slice(0, 8).map(line).join("\n") + (list.length > 8 ? `\n  …and ${list.length - 8} more` : "");
+
+  const text = [
+    "📊 Marda Club, last 7 days",
+    "",
+    "Reservations",
+    `  ✅ Paid: ${paid.length}${birr ? ` (≈ ${Math.round(birr).toLocaleString("en-US")} Birr)` : ""}`,
+    `  ⏳ Waiting for you: ${waiting}`,
+    `  ❌ Rejected: ${count(["rejected"])} · Released: ${count(["released"])}`,
+    `  📦 Collected: ${count(["collected"])} · Held now: ${held}${gifts ? ` · 🎁 Gifts: ${gifts}` : ""}`,
+    "",
+    "Members",
+    `  New: ${newMembers}${fromStand ? ` (${fromStand} from the stand QR)` : ""} · Waiting approval: ${pendingMembers}`,
+    `  Total: ${members.n || 0} (${members.vip || 0} VIP) · Alerts on: ${alertsOn}`,
+    "",
+    "Most wished for",
+    wished.length ? wished.map((w, i) => `  ${i + 1}. #${w.id} ${w.name} ♥ ${w.n}`).join("\n") : "  Nobody has saved a piece yet.",
+    "",
+    `Sold out (${out.length})`,
+    out.length ? cap(out) : "  Nothing sold out.",
+    "",
+    `Low stock, 1-2 left (${low.length})`,
+    low.length ? cap(low) : "  Nothing running low.",
+  ].join("\n");
+  return tg(env, "sendMessage", { chat_id: chat, text });
 }

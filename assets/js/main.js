@@ -36,9 +36,12 @@
     return '<img src="assets/img/products/' + esc(src) + '" alt="' + esc(alt) + '" ' + (eager ? "" : 'loading="lazy" ') + 'decoding="async">';
   }
 
+  // A small Marda monogram sits on every product photo.
+  var MARK = '<img class="mark" src="assets/img/monogram.png" alt="" aria-hidden="true">';
+
   function media(cat, item, eager) {
     var p = pics(item);
-    if (p.length) return img(p[0], item.name, eager);
+    if (p.length) return img(p[0], item.name, eager) + MARK;
     return '<div class="ph">' + icon(cat.icon) + '<span class="ph__label">Photo coming soon</span></div>';
   }
 
@@ -166,10 +169,17 @@
     if (!b) return;
     var x = all[+b.getAttribute("data-idx")];
     var p = pics(x.item);
-    document.getElementById("viewer-media").innerHTML = '<div class="viewer__main">' + media(x.cat, x.item, true) + '</div>' +
-      (p.length > 1 ? '<div class="viewer__thumbs">' + p.map(function (src, i) {
-        return '<button type="button" class="viewer__thumb' + (i ? '' : ' is-active') + '" data-src="' + esc(src) + '" aria-label="Photo ' + (i + 1) + '">' + img(src, "", true) + '</button>';
+    shown = p; at = 0;
+    var many = p.length > 1;
+    document.getElementById("viewer-media").innerHTML = '<div class="viewer__main">' +
+      '<div class="viewer__slide">' + media(x.cat, x.item, true) + '</div>' +
+      (many ? '<button type="button" class="viewer__arrow viewer__arrow--prev" data-go="-1" aria-label="Previous photo">‹</button>' +
+        '<button type="button" class="viewer__arrow viewer__arrow--next" data-go="1" aria-label="Next photo">›</button>' +
+        '<span class="viewer__pos">1 / ' + p.length + '</span>' : '') + '</div>' +
+      (many ? '<div class="viewer__thumbs">' + p.map(function (src, i) {
+        return '<button type="button" class="viewer__thumb' + (i ? '' : ' is-active') + '" data-i="' + i + '" aria-label="Photo ' + (i + 1) + '">' + img(src, "", true) + '</button>';
       }).join("") + '</div>' : '');
+    if (many) swipe(document.querySelector("#viewer-media .viewer__main"));
     document.getElementById("viewer-cat").textContent = x.cat.name;
     document.getElementById("viewer-title").textContent = x.item.name;
     document.getElementById("viewer-note").textContent = x.item.note || x.cat.tagline;
@@ -177,12 +187,63 @@
   }
   gridEl.addEventListener("click", openViewer);
   if (featEl) featEl.addEventListener("click", openViewer);
+  /* Photo gallery: swipe left/right (loops from the last photo back to the first),
+     arrows on computers, keyboard arrows, and the thumbnails underneath. */
+  var shown = [], at = 0, sliding = false;
+  function showPhoto(i) {
+    at = (i + shown.length) % shown.length;
+    var main = document.querySelector("#viewer-media .viewer__slide img:not(.mark)");
+    if (main) main.src = "assets/img/products/" + shown[at];
+    $all(".viewer__thumb").forEach(function (b) { b.classList.toggle("is-active", +b.getAttribute("data-i") === at); });
+    var pos = document.querySelector("#viewer-media .viewer__pos");
+    if (pos) pos.textContent = (at + 1) + " / " + shown.length;
+  }
+  function slideTo(dir, target) {
+    var el = document.querySelector("#viewer-media .viewer__slide");
+    if (!el || sliding || shown.length < 2) return;
+    sliding = true;
+    el.style.transition = "transform .18s ease, opacity .18s ease";
+    el.style.transform = "translateX(" + (-dir * 40) + "%)"; el.style.opacity = "0";
+    setTimeout(function () {
+      showPhoto(target == null ? at + dir : target);
+      el.style.transition = "none";
+      el.style.transform = "translateX(" + (dir * 40) + "%)";
+      void el.offsetWidth;
+      el.style.transition = "transform .24s ease, opacity .24s ease";
+      el.style.transform = ""; el.style.opacity = "";
+      sliding = false;
+    }, 180);
+  }
+  function swipe(frame) {
+    var el = frame.querySelector(".viewer__slide"), x0 = null, y0 = 0, dx = 0, lock = null;
+    frame.addEventListener("touchstart", function (e) {
+      if (e.touches.length > 1) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; lock = null;
+    }, { passive: true });
+    frame.addEventListener("touchmove", function (e) {
+      if (x0 == null) return;
+      var mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+      if (!lock && (Math.abs(mx) > 8 || Math.abs(my) > 8)) lock = Math.abs(mx) > Math.abs(my) ? "x" : "y";
+      if (lock === "x") { e.preventDefault(); dx = mx; el.style.transition = "none"; el.style.transform = "translateX(" + dx + "px)"; }
+    }, { passive: false });
+    frame.addEventListener("touchend", function () {
+      if (x0 == null) return;
+      x0 = null;
+      if (lock === "x" && Math.abs(dx) > 45) slideTo(dx < 0 ? 1 : -1);
+      else { el.style.transition = "transform .2s ease"; el.style.transform = ""; }
+    });
+  }
   document.getElementById("viewer-media").addEventListener("click", function (e) {
-    var t = e.target.closest("[data-src]");
-    if (!t) return;
-    var main = this.querySelector(".viewer__main img");
-    if (main) main.src = "assets/img/products/" + t.getAttribute("data-src");
-    $all(".viewer__thumb").forEach(function (b) { b.classList.toggle("is-active", b === t); });
+    var g = e.target.closest("[data-go]");
+    if (g) return slideTo(+g.getAttribute("data-go"));
+    var t = e.target.closest("[data-i]");
+    if (!t || +t.getAttribute("data-i") === at) return;
+    slideTo(+t.getAttribute("data-i") > at ? 1 : -1, +t.getAttribute("data-i"));
+  });
+  document.addEventListener("keydown", function (e) {
+    if (!viewer.open) return;
+    if (e.key === "ArrowRight") slideTo(1);
+    if (e.key === "ArrowLeft") slideTo(-1);
   });
   viewer.addEventListener("click", function (e) {
     if (e.target === viewer || e.target.closest("[data-close]")) viewer.close ? viewer.close() : viewer.removeAttribute("open");

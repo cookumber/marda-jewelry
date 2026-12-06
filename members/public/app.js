@@ -19,7 +19,14 @@
     ["s-login", "s-wait", "s-app"].forEach(function (s) { $(s).hidden = s !== id; });
   }
 
-  var me = null, items = [], timer = null, payInfo = null, current = null;
+  var me = null, items = [], timer = null, payInfo = null, current = null, earlyHours = 24;
+
+  // Links can open a piece (?p=12), your reservations (?mine=1) or new arrivals (?new=1).
+  // ?join=stand comes from the QR code at the stand.
+  var params = new URLSearchParams(location.search);
+  if (params.get("join")) store.set("marda.src", params.get("join"));
+  var deepLink = { p: params.get("p"), mine: params.get("mine"), fresh: params.get("new") };
+  if (location.search) history.replaceState(null, "", "/");
 
   async function api(path, opts) {
     var r = await fetch(path, Object.assign({ credentials: "same-origin" }, opts || {}));
@@ -30,7 +37,7 @@
   async function startLogin() {
     var r = await api("/api/auth/start", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ deviceId: deviceId })
+      body: JSON.stringify({ deviceId: deviceId, src: store.get("marda.src") || undefined })
     });
     if (!r.data.token) { $("tg-link").textContent = "Something went wrong, tap to retry"; return; }
     store.set("marda.token", r.data.token);
@@ -68,17 +75,41 @@
   async function loadApp() {
     var r = await api("/api/catalog");
     if (r.status === 401) return boot(true);
+    store.del("marda.src");
     me = r.data.me; items = r.data.items || [];
+    if (r.data.early_hours != null) earlyHours = r.data.early_hours;
     if (!payInfo) { var pi = await api("/api/pay-info"); payInfo = pi.data || {}; }
     $("tier").hidden = me.tier !== "vip";
+    var start = deepLink.mine && items.some(function (i) { return i.my_reservation; }) ? "__mine" : "All";
+    buildChips(start);
+    render(start);
+    show("s-app");
+    alertsInit();
+    if (deepLink.p) {
+      var it = items.filter(function (i) { return String(i.id) === String(deepLink.p); })[0];
+      if (it) openViewer(it);
+    }
+    deepLink = {};
+  }
+
+  var SAVED = "__saved", MINE = "__mine";
+  function activeChip() {
+    var on = document.querySelector(".chip.is-on");
+    return on ? on.getAttribute("data-c") : "All";
+  }
+  function buildChips(active) {
     var cats = [];
     items.forEach(function (i) { if (i.category && cats.indexOf(i.category) < 0) cats.push(i.category); });
-    $("chips").innerHTML = ["All"].concat(cats).map(function (c, i) {
-      return '<button type="button" class="chip' + (i ? "" : " is-on") + '" data-c="' + esc(c) + '">' + esc(c) + "</button>";
+    var list = [["All", "All"]];
+    if (items.some(function (i) { return i.my_reservation; })) list.push([MINE, "My reservations"]);
+    if (items.some(function (i) { return i.wished; })) list.push([SAVED, "♥ Saved"]);
+    cats.forEach(function (c) { list.push([c, c]); });
+    if (!list.some(function (c) { return c[0] === active; })) active = "All";
+    $("chips").innerHTML = list.map(function (c) {
+      return '<button type="button" class="chip' + (c[0] === active ? " is-on" : "") + '" data-c="' + esc(c[0]) + '">' + esc(c[1]) + "</button>";
     }).join("");
-    $("chips").hidden = cats.length < 2;
-    render("All");
-    show("s-app");
+    $("chips").hidden = list.length < 2;
+    return active;
   }
 
   function esc(s) {
@@ -88,12 +119,17 @@
   }
 
   function render(cat) {
-    var list = cat === "All" ? items : items.filter(function (i) { return i.category === cat; });
+    var list = cat === "All" ? items
+      : cat === SAVED ? items.filter(function (i) { return i.wished; })
+      : cat === MINE ? items.filter(function (i) { return i.my_reservation; })
+      : items.filter(function (i) { return i.category === cat; });
     $("empty").hidden = list.length > 0;
     $("grid").innerHTML = list.map(function (i) {
       return '<button type="button" class="card" data-id="' + i.id + '">' +
         '<canvas class="card__img" data-key="' + esc(i.photo_key) + '"></canvas>' +
-        (i.min_tier === "vip" ? '<span class="badge badge--card">VIP</span>' : "") +
+        (i.min_tier === "vip" ? '<span class="badge badge--card">VIP</span>'
+          : i.early_until ? '<span class="badge badge--early">Early</span>' : "") +
+        (i.wished ? '<span class="heart" aria-label="Saved">♥</span>' : "") +
         (i.my_reservation ? '<span class="tag tag--mine">' + (i.my_reservation.status === "confirmed" ? "Held for you" : "Awaiting confirmation") + "</span>"
           : "") +
         ((i.photos || []).length > 1 ? '<span class="count">' + i.photos.length + " photos</span>" : "") +
@@ -105,6 +141,8 @@
     }).join("");
     lazy();
   }
+
+  $("res-gift").addEventListener("change", function () { $("res-giftbox").hidden = !this.checked; });
 
   $("chips").addEventListener("click", function (e) {
     var b = e.target.closest("[data-c]"); if (!b) return;
@@ -123,7 +161,8 @@
           if (!r.ok) throw new Error("photo");
           return r.blob();
         })
-        .then(function (b) { return createImageBitmap(b); });
+        .then(function (b) { return createImageBitmap(b); })
+        .then(function (bmp) { return monoReady.then(function () { return bmp; }); });
     }
     return cache[key];
   }
@@ -131,13 +170,24 @@
   // Set to true to put the viewer's phone number across every photo.
   var WATERMARK = false;
 
-  function draw(canvas, bmp, square) {
-    var w = bmp.width, h = bmp.height, sx = 0, sy = 0;
-    if (square) { var s = Math.min(w, h); sx = (w - s) / 2; sy = (h - s) / 2; w = h = s; }
-    var max = square ? 600 : 1400, k = Math.min(1, max / Math.max(w, h));
-    canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  // Small Marda monogram drawn into the corner of every photo.
+  var mono = new Image();
+  var monoReady = new Promise(function (res) { mono.onload = mono.onerror = res; setTimeout(res, 3000); });
+  mono.src = "/img/monogram.png";
+
+  // Every photo is shown as a centred square, so the collection looks even.
+  function draw(canvas, bmp, small) {
+    var w = bmp.width, h = bmp.height, s = Math.min(w, h), sx = (w - s) / 2, sy = (h - s) / 2;
+    var size = Math.round(Math.min(s, small ? 600 : 1200));
+    canvas.width = canvas.height = size;
     var c = canvas.getContext("2d");
-    c.drawImage(bmp, sx, sy, w, h, 0, 0, canvas.width, canvas.height);
+    c.drawImage(bmp, sx, sy, s, s, 0, 0, size, size);
+    if (mono.complete && mono.naturalWidth) {
+      var mw = size * 0.085, mh = mw * mono.naturalHeight / mono.naturalWidth, pad = size * 0.035;
+      c.save(); c.globalAlpha = 0.78; c.shadowColor = "rgba(0,0,0,.55)"; c.shadowBlur = size * 0.01;
+      c.drawImage(mono, size - mw - pad, size - mh - pad, mw, mh);
+      c.restore();
+    }
     if (!WATERMARK) return;
     var mark = "MARDA · " + (me && me.phone ? me.phone : "");
     c.save();
@@ -180,25 +230,111 @@
   $("grid").addEventListener("click", function (e) {
     var b = e.target.closest("[data-id]"); if (!b) return;
     var it = items.filter(function (i) { return String(i.id) === b.getAttribute("data-id"); })[0];
+    openViewer(it);
+  });
+
+  function fmtWhen(ts) {
+    try { return new Date(ts * 1000).toLocaleString(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" }); } catch (e) { return ""; }
+  }
+
+  function openViewer(it) {
+    $("v-early").hidden = !it.early_until;
+    if (it.early_until) $("v-early").textContent = "VIP early access. Everyone else sees this from " + fmtWhen(it.early_until) + ".";
     $("v-cat").textContent = it.category || "";
     $("v-name").textContent = it.name;
     $("v-price").textContent = it.price || "";
     $("v-note").textContent = it.note || "Visit our stand in Megenagna to try it on.";
     var cv = $("viewer-canvas"); cv.width = cv.height = 1;
-    var keys = it.photos && it.photos.length ? it.photos : [it.photo_key];
-    function showKey(k) { getImage(k).then(function (bmp) { draw(cv, bmp, false); }).catch(function () {}); }
-    showKey(keys[0]);
-    $("v-thumbs").innerHTML = keys.length > 1 ? keys.map(function (k, n) {
-      return '<button type="button" class="thumb' + (n ? "" : " is-on") + '" data-k="' + esc(k) + '">' + (n + 1) + "</button>";
+    vKeys = it.photos && it.photos.length ? it.photos : [it.photo_key];
+    vAt = 0;
+    showKey(0);
+    vKeys.slice(1).forEach(function (k) { getImage(k).catch(function () {}); }); // ready before the swipe
+    $("v-thumbs").innerHTML = vKeys.length > 1 ? vKeys.map(function (k, n) {
+      return '<button type="button" class="thumb' + (n ? "" : " is-on") + '" data-n="' + n + '">' + (n + 1) + "</button>";
     }).join("") : "";
-    $("v-thumbs").onclick = function (e) {
-      var t = e.target.closest("[data-k]"); if (!t) return;
-      Array.prototype.forEach.call(this.children, function (x) { x.classList.toggle("is-on", x === t); });
-      showKey(t.getAttribute("data-k"));
-    };
+    $("v-frame").classList.toggle("is-many", vKeys.length > 1);
     current = it;
     setupReserve(it);
-    $("viewer").showModal();
+    setupWish(it);
+    if (!$("viewer").open) $("viewer").showModal();
+  }
+
+  /* ---------- Photo gallery: swipe (loops last → first), arrows, numbers ---------- */
+  var vKeys = [], vAt = 0, sliding = false;
+  function showKey(n) {
+    vAt = (n + vKeys.length) % vKeys.length;
+    var cv = $("viewer-canvas"), key = vKeys[vAt];
+    getImage(key).then(function (bmp) { if (vKeys[vAt] === key) draw(cv, bmp, false); }).catch(function () {});
+    Array.prototype.forEach.call($("v-thumbs").children, function (x) { x.classList.toggle("is-on", +x.getAttribute("data-n") === vAt); });
+  }
+  function slideTo(dir, target) {
+    var el = $("viewer-canvas");
+    if (sliding || vKeys.length < 2) return;
+    sliding = true;
+    el.style.transition = "transform .18s ease, opacity .18s ease";
+    el.style.transform = "translateX(" + (-dir * 40) + "%)"; el.style.opacity = "0";
+    setTimeout(function () {
+      showKey(target == null ? vAt + dir : target);
+      el.style.transition = "none";
+      el.style.transform = "translateX(" + (dir * 40) + "%)";
+      void el.offsetWidth;
+      el.style.transition = "transform .24s ease, opacity .24s ease";
+      el.style.transform = ""; el.style.opacity = "";
+      sliding = false;
+    }, 180);
+  }
+  (function () {
+    var frame = $("v-frame"), el = $("viewer-canvas"), x0 = null, y0 = 0, dx = 0, lock = null;
+    frame.addEventListener("touchstart", function (e) {
+      if (e.touches.length > 1 || vKeys.length < 2) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; lock = null;
+    }, { passive: true });
+    frame.addEventListener("touchmove", function (e) {
+      if (x0 == null) return;
+      var mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+      if (!lock && (Math.abs(mx) > 8 || Math.abs(my) > 8)) lock = Math.abs(mx) > Math.abs(my) ? "x" : "y";
+      if (lock === "x") { e.preventDefault(); dx = mx; el.style.transition = "none"; el.style.transform = "translateX(" + dx + "px)"; }
+    }, { passive: false });
+    frame.addEventListener("touchend", function () {
+      if (x0 == null) return;
+      x0 = null;
+      if (lock === "x" && Math.abs(dx) > 45) slideTo(dx < 0 ? 1 : -1);
+      else { el.style.transition = "transform .2s ease"; el.style.transform = ""; }
+    });
+    frame.addEventListener("click", function (e) {
+      var g = e.target.closest("[data-go]"); if (g) slideTo(+g.getAttribute("data-go"));
+    });
+    $("v-thumbs").addEventListener("click", function (e) {
+      var t = e.target.closest("[data-n]"); if (!t) return;
+      var n = +t.getAttribute("data-n");
+      if (n !== vAt) slideTo(n > vAt ? 1 : -1, n);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (!$("viewer").open || /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
+      if (e.key === "ArrowRight") slideTo(1);
+      if (e.key === "ArrowLeft") slideTo(-1);
+    });
+  })();
+
+  /* ---------- Wishlist ---------- */
+  function setupWish(it) {
+    var b = $("v-wish");
+    b.classList.toggle("is-on", !!it.wished);
+    b.querySelector(".wish__heart").textContent = it.wished ? "♥" : "♡";
+    $("v-wish-text").textContent = it.reserved
+      ? (it.wished ? "We'll tell you when it's back" : "Notify me when it's back")
+      : (it.wished ? "Saved to your wishlist" : "Save to my wishlist");
+    b.hidden = !!it.my_reservation;
+  }
+  $("v-wish").addEventListener("click", async function () {
+    var it = current; if (!it) return;
+    it.wished = !it.wished;
+    setupWish(it);
+    var r = await api("/api/wish", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ productId: it.id, on: it.wished }) });
+    if (r.status !== 200) { it.wished = !it.wished; setupWish(it); return; }
+    render(buildChips(activeChip()));
+    // Saving a piece is the moment alerts make sense: offer them if they're off.
+    if (it.wished && (alertState === "off" || alertState === "install")) showAlerts(true);
   });
   $("viewer").addEventListener("click", function (e) {
     if (e.target === this || e.target.closest("[data-close]")) this.close();
@@ -220,13 +356,16 @@
     form.hidden = true; $("res-error").hidden = true; form.reset();
     st.hidden = true; btn.hidden = true;
     if (it.my_reservation) {
+      var mr = it.my_reservation;
       st.hidden = false;
-      st.textContent = it.my_reservation.status === "confirmed"
-        ? "✦ Held for you until " + fmtDate(it.my_reservation.hold_until) + ". Pick it up at the stand in Megenagna."
-        : "We received your payment details and will confirm shortly.";
+      st.textContent = mr.status === "confirmed"
+        ? (mr.gift_name
+          ? "🎁 Held for " + mr.gift_name + " until " + fmtDate(mr.hold_until) + ". They give their name and pickup code #" + mr.id + " at the stand in Megenagna."
+          : "✦ Held for you until " + fmtDate(mr.hold_until) + ". Pick it up at the stand in Megenagna. Pickup code #" + mr.id + ".")
+        : "We received your payment details and will confirm shortly." + (mr.gift_name ? " It will be held for " + mr.gift_name + "." : "");
       return;
     }
-    if (it.reserved) { st.hidden = false; st.textContent = "Sold out for now. Call us to ask when it's back."; return; }
+    if (it.reserved) { st.hidden = false; st.textContent = "Sold out for now. Tap below and we'll tell you when it's back."; return; }
     if (!payInfo || !payInfo.enabled) return;
     btn.hidden = false;
     if (it.available > 0 && it.available <= 3) { st.hidden = false; st.textContent = it.available === 1 ? "Only one left ✦" : "Only " + it.available + " left ✦"; }
@@ -239,7 +378,8 @@
     if (payInfo.telebirr) acc.push("<div><span>Telebirr</span>" + esc(payInfo.telebirr) + "</div>");
     (payInfo.banks || []).forEach(function (b) { acc.push("<div><span>Bank</span>" + esc(b) + "</div>"); });
     $("res-accounts").innerHTML = acc.join("");
-    $("res-note").textContent = "After we confirm, we hold it for you for " + (payInfo.hold_days || 3) + " days.";
+    $("res-note").textContent = "After we confirm, we hold it for " + (payInfo.hold_days || 3) + " days.";
+    $("res-giftbox").hidden = true;
     $("res-form").hidden = false;
     $("res-txn").focus();
   });
@@ -264,18 +404,137 @@
     fd.append("productId", current.id);
     fd.append("txn", $("res-txn").value);
     fd.append("proof", await shrink(f), "proof.jpg");
+    var gift = $("res-gift").checked;
+    if (gift) {
+      var gname = $("res-gname").value.trim(), gphone = $("res-gphone").value.trim();
+      if (!gname || gphone.replace(/\D/g, "").length < 9) {
+        err.textContent = "Please enter the name and phone number of the person picking it up."; err.hidden = false;
+        sub.disabled = false; sub.textContent = "Send for confirmation"; return;
+      }
+      fd.append("gift", "1"); fd.append("giftName", gname); fd.append("giftPhone", gphone); fd.append("giftNote", $("res-gnote").value.trim());
+    }
     var r = await fetch("/api/reserve", { method: "POST", body: fd, credentials: "same-origin" });
     var d = await r.json().catch(function () { return {}; });
     sub.disabled = false; sub.textContent = "Send for confirmation";
     if (!r.ok) { err.textContent = d.error && d.error.length > 12 ? d.error : "Something went wrong, please try again or call us."; err.hidden = false; return; }
-    current.my_reservation = { status: "pending" }; current.available = Math.max(0, (current.available || 1) - 1);
+    current.my_reservation = { id: d.id, status: "pending", gift_name: gift ? $("res-gname").value.trim() : null };
+    current.available = Math.max(0, (current.available || 1) - 1);
+    if (current.available <= 0) current.reserved = true;
     $("res-form").hidden = true;
     setupReserve(current);
-    render(document.querySelector(".chip.is-on") ? document.querySelector(".chip.is-on").getAttribute("data-c") : "All");
+    setupWish(current);
+    render(buildChips(activeChip()));
+    if (alertState === "off" || alertState === "install") showAlerts(true);
   });
 
   // Discourage the easy ways of saving photos.
   document.addEventListener("contextmenu", function (e) { if (e.target.tagName === "CANVAS") e.preventDefault(); });
+
+  /* ---------- Alerts (web push) ----------
+     Android: works in the browser and when installed.
+     iPhone (iOS 16.4+): only after Add to Home Screen, so we show the steps. */
+  var isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  var standalone = (window.matchMedia && matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  var pushOK = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  var alertState = "none"; // none | install | off | on | blocked
+
+  function keyBytes(b64) {
+    var s = atob(b64.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((b64.length + 3) % 4));
+    return Uint8Array.from(s, function (c) { return c.charCodeAt(0); });
+  }
+  async function currentSub() {
+    if (!pushOK) return null;
+    var reg = await navigator.serviceWorker.ready;
+    return reg.pushManager.getSubscription();
+  }
+
+  async function alertsInit() {
+    if (pushOK) {
+      var sub = await currentSub().catch(function () { return null; });
+      if (sub && Notification.permission === "granted") {
+        alertState = "on";
+        // Keep the server's copy fresh (it's quiet if nothing changed).
+        api("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+      } else alertState = Notification.permission === "denied" ? "blocked" : "off";
+    } else if (isIOS && !standalone) alertState = "install";
+    else alertState = "none";
+    paintBell();
+    var dismissed = parseInt(store.get("marda.alerts.later") || "0", 10);
+    if ((alertState === "off" || alertState === "install") && Date.now() - dismissed > 5 * 864e5) showAlerts(false);
+  }
+
+  function paintBell() {
+    $("bell").hidden = alertState === "none";
+    $("bell").classList.toggle("is-on", alertState === "on");
+    $("bell-dot").hidden = !(alertState === "off" || alertState === "install");
+  }
+
+  function showAlerts(force) {
+    var box = $("alerts");
+    if (alertState === "none") { box.hidden = true; return; }
+    var t = {
+      install: ["Get alerts on your iPhone", "New arrivals" + (me && me.tier === "vip" ? " (you see them " + earlyHours + "h early)" : "") + ", back-in-stock pieces and your reservations. On iPhone, add Marda to your home screen first:"],
+      off: ["Never miss a new piece ✦", "Get an alert for new arrivals" + (me && me.tier === "vip" ? " (VIPs see them " + earlyHours + "h early)" : "") + ", when a saved piece is back in stock, and when your reservation is confirmed."],
+      on: ["Alerts are on ✦", "We'll tell you about new arrivals, saved pieces back in stock, and your reservations."],
+      blocked: ["Alerts are blocked", "Your phone is blocking alerts from Marda. Allow notifications for this site in your browser or phone settings, then come back."]
+    }[alertState];
+    $("alerts-title").textContent = t[0];
+    $("alerts-text").textContent = t[1];
+    $("alerts-steps").hidden = alertState !== "install";
+    $("alerts-on").hidden = alertState !== "off";
+    $("alerts-off").hidden = alertState !== "on";
+    box.hidden = false;
+    if (force) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  $("bell").addEventListener("click", function () {
+    if (!$("alerts").hidden) { $("alerts").hidden = true; return; }
+    if ($("viewer").open) $("viewer").close();
+    showAlerts(true);
+  });
+  $("alerts-x").addEventListener("click", function () {
+    $("alerts").hidden = true;
+    if (alertState !== "on") store.set("marda.alerts.later", String(Date.now()));
+  });
+
+  $("alerts-on").addEventListener("click", async function () {
+    var b = this;
+    b.disabled = true; b.textContent = "One moment…";
+    try {
+      var perm = await Notification.requestPermission(); // must come straight from the tap (iPhone)
+      if (perm !== "granted") { alertState = perm === "denied" ? "blocked" : "off"; return; }
+      var reg = await navigator.serviceWorker.ready;
+      var k = await api("/api/push/key");
+      var opts = { userVisibleOnly: true, applicationServerKey: keyBytes(k.data.key) };
+      var sub;
+      try { sub = await reg.pushManager.subscribe(opts); }
+      catch (e) { // an old subscription with another key: replace it
+        var old = await reg.pushManager.getSubscription();
+        if (old) await old.unsubscribe();
+        sub = await reg.pushManager.subscribe(opts);
+      }
+      var r = await api("/api/push/subscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ subscription: sub.toJSON() }) });
+      alertState = r.status === 200 ? "on" : "off";
+    } catch (e) {
+      console.error(e);
+      $("alerts-text").textContent = "That didn't work. Please try again in a moment.";
+    } finally {
+      b.disabled = false; b.textContent = "Turn on alerts";
+      paintBell();
+      if (alertState !== "off") showAlerts(false);
+    }
+  });
+
+  $("alerts-off").addEventListener("click", async function () {
+    var sub = await currentSub().catch(function () { return null; });
+    if (sub) {
+      await api("/api/push/unsubscribe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe().catch(function () {});
+    }
+    alertState = "off"; paintBell();
+    $("alerts").hidden = true;
+    store.set("marda.alerts.later", String(Date.now()));
+  });
 
   $("logout").addEventListener("click", async function () {
     await api("/api/logout", { method: "POST" });
@@ -291,6 +550,11 @@
     }
     if (store.get("marda.token")) { show("s-wait"); return poll(); }
     show("s-login");
+    if (store.get("marda.src") === "stand") {
+      $("login-title").textContent = "Welcome to Marda ✦";
+      $("login-lead").textContent = "Join Marda Club to see our full collection, save your favourites and hear about new pieces first.";
+      $("tg-link").textContent = "Join with Telegram";
+    }
     startLogin();
   }
   boot();
