@@ -629,7 +629,7 @@ async function onMessage(m, env) {
     await ensureClubTables(env);
     const t = now();
     const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at, on_site FROM products ORDER BY id DESC LIMIT 30").all();
-    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.min_tier !== "vip" && !r.on_site ? " · club only" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") + "\n\nSend /edit to change a piece." || "No pieces yet." });
+    return tg(env, "sendMessage", { chat_id: chat, text: results.length ? results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.min_tier !== "vip" && !r.on_site ? " · club only" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") + "\n\nSend /edit to change a piece." : "No pieces yet." });
   }
   /* Edit a piece: /price 12 1200 · /rename 12 New name · /cat 12 Silver · /note 12 925 silver */
   if ((mm = text.match(/^\/(price|rename|name|cat|category|note)(?:@\w+)?\s+#?(\d+)\s*([\s\S]*)$/i))) {
