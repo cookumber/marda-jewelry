@@ -84,6 +84,7 @@
     buildChips(start);
     render(start);
     show("s-app");
+    lastLoad = Date.now();
     alertsInit();
     if (deepLink.p) {
       var it = items.filter(function (i) { return String(i.id) === String(deepLink.p); })[0];
@@ -592,5 +593,75 @@
   }
   boot();
 
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});
+  /* ---------- Staying fresh ----------
+     Pull down at the top to refresh. The collection also refreshes by itself when
+     you come back to the app, and a new version of the app loads on its own. */
+  var lastLoad = Date.now(), refreshing = false;
+  async function refreshCatalog() {
+    if (refreshing || $("s-app").hidden) return;
+    refreshing = true;
+    try {
+      var r = await api("/api/catalog");
+      if (r.status === 401) return boot(true);
+      if (r.status !== 200) return;
+      me = r.data.me; items = r.data.items || [];
+      if (current) {
+        var fresh = items.filter(function (i) { return i.id === current.id; })[0];
+        if (fresh) current = fresh;
+      }
+      render(buildChips(activeChip()));
+      lastLoad = Date.now();
+    } finally { refreshing = false; }
+  }
+
+  (function pullToRefresh() {
+    var bar = $("ptr"), y0 = null, pull = 0, MAX = 110, GO = 70;
+    function set(px, label) {
+      bar.style.transform = "translate3d(-50%," + (px - 50) + "px,0)";
+      bar.style.opacity = Math.min(1, px / GO);
+      if (label) $("ptr-text").textContent = label;
+    }
+    document.addEventListener("touchstart", function (e) {
+      if ($("s-app").hidden || $("viewer").open || window.scrollY > 0 || e.touches.length > 1) { y0 = null; return; }
+      y0 = e.touches[0].clientY; pull = 0;
+      bar.style.transition = "none";
+    }, { passive: true });
+    document.addEventListener("touchmove", function (e) {
+      if (y0 == null) return;
+      var d = e.touches[0].clientY - y0;
+      if (d <= 0 || window.scrollY > 0) { pull = 0; set(0); return; }
+      pull = Math.min(MAX, d * 0.5);
+      set(pull, pull >= GO ? "Release to refresh" : "Pull to refresh");
+    }, { passive: true });
+    document.addEventListener("touchend", async function () {
+      if (y0 == null) return;
+      y0 = null;
+      bar.style.transition = "transform .25s ease, opacity .25s ease";
+      if (pull < GO) { set(0); return; }
+      set(GO, "Refreshing…"); bar.classList.add("is-busy");
+      var t = Date.now();
+      await refreshCatalog().catch(function () {});
+      if (swReg) swReg.update().catch(function () {});
+      setTimeout(function () { bar.classList.remove("is-busy"); set(0); }, Math.max(0, 500 - (Date.now() - t)));
+    });
+  })();
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    if (swReg) swReg.update().catch(function () {});
+    if (Date.now() - lastLoad > 60000) refreshCatalog().catch(function () {});
+  });
+
+  var swReg = null;
+  if ("serviceWorker" in navigator) {
+    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.register("/sw.js").then(function (reg) { swReg = reg; }).catch(function () {});
+    // A new version took over: reload once, but never in the middle of a reservation.
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!hadController || reloaded) { hadController = true; return; }
+      reloaded = true;
+      if ($("viewer").open) { $("viewer").addEventListener("close", function () { location.reload(); }, { once: true }); }
+      else location.reload();
+    });
+  }
 })();

@@ -94,3 +94,8 @@ Send `/stats` to the bot: last 7 days' reservations (paid with a Birr total, wai
 - Add `| club` to a caption to keep a piece in Marda Club only. `/club 12` takes #12 off the website, `/site 12` puts it back. VIP-only pieces never go on the website.
 - Changes reach the website within about 5 minutes. A piece's category is matched by words such as "fashion", "silver", "umbrella", "perfume", "mascara", "scarf" or "bandana" (the `aliases` in `assets/js/products.js`); anything else goes under Accessories.
 - The website reads this from `clubApi` in `assets/js/products.js`. Change it to `https://club.mardajewelry.com` once that address works.
+
+### Keeping the app fresh
+- Pull down at the top of the collection to refresh it.
+- The collection also refreshes by itself when a member comes back to the app after a minute or more.
+- When a new version of the club is deployed, the app picks it up the next time it is opened and reloads once (never while a piece is open).
