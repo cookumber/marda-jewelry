@@ -36,6 +36,8 @@
     <button class="link" id="restart" type="button">Start over</button>
   </section>
 
+  <div class="ptr" id="ptr" aria-hidden="true"><span class="ptr__spin"></span><span id="ptr-text">Pull to refresh</span></div>
+
   <!-- Catalog -->
   <section id="s-app" hidden>
     <header class="bar">
@@ -70,6 +72,7 @@
     <button class="viewer__close" type="button" data-close aria-label="Close">×</button>
     <div class="frame" id="v-frame">
       <canvas id="viewer-canvas"></canvas>
+      <canvas id="viewer-canvas2" aria-hidden="true"></canvas>
       <button class="arrow arrow--prev" type="button" data-go="-1" aria-label="Previous photo">‹</button>
       <button class="arrow arrow--next" type="button" data-go="1" aria-label="Next photo">›</button>
     </div>

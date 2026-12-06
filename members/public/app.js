@@ -84,6 +84,7 @@
     buildChips(start);
     render(start);
     show("s-app");
+    lastLoad = Date.now();
     alertsInit();
     if (deepLink.p) {
       var it = items.filter(function (i) { return String(i.id) === String(deepLink.p); })[0];
@@ -244,9 +245,8 @@
     $("v-name").textContent = it.name;
     $("v-price").textContent = it.price || "";
     $("v-note").textContent = it.note || "Visit our stand in Megenagna to try it on.";
-    var cv = $("viewer-canvas"); cv.width = cv.height = 1;
     vKeys = it.photos && it.photos.length ? it.photos : [it.photo_key];
-    vAt = 0;
+    resetFrame();
     showKey(0);
     vKeys.slice(1).forEach(function (k) { getImage(k).catch(function () {}); }); // ready before the swipe
     $("v-thumbs").innerHTML = vKeys.length > 1 ? vKeys.map(function (k, n) {
@@ -259,47 +259,81 @@
     if (!$("viewer").open) $("viewer").showModal();
   }
 
-  /* ---------- Photo gallery: swipe (loops last → first), arrows, numbers ---------- */
+  /* ---------- Photo gallery: swipe (loops last → first), arrows, numbers ----------
+     Two canvases sit side by side: the next photo is drawn into the hidden one
+     first, then both slide together, so there is never a blank frame. */
   var vKeys = [], vAt = 0, sliding = false;
-  function showKey(n) {
-    vAt = (n + vKeys.length) % vKeys.length;
-    var cv = $("viewer-canvas"), key = vKeys[vAt];
-    getImage(key).then(function (bmp) { if (vKeys[vAt] === key) draw(cv, bmp, false); }).catch(function () {});
+  var cvA = $("viewer-canvas"), cvB = $("viewer-canvas2"), cur = cvA, nxt = cvB, nxtIdx = -1;
+  var EASE = "transform .34s cubic-bezier(.22,.61,.36,1)";
+  function place(el, x, anim) {
+    el.style.transition = anim ? EASE : "none";
+    el.style.transform = "translate3d(" + x + "px,0,0)";
+  }
+  function hide(el) { el.style.transition = "none"; el.style.transform = "translate3d(300%,0,0)"; }
+  function frameW() { return $("v-frame").clientWidth || 1; }
+  function wrap(n) { return (n + vKeys.length) % vKeys.length; }
+  function paintThumbs() {
     Array.prototype.forEach.call($("v-thumbs").children, function (x) { x.classList.toggle("is-on", +x.getAttribute("data-n") === vAt); });
   }
-  function slideTo(dir, target) {
-    var el = $("viewer-canvas");
+  function resetFrame() {
+    cur = cvA; nxt = cvB; nxtIdx = -1; sliding = false;
+    cur.width = cur.height = 1;
+    place(cur, 0); hide(nxt);
+  }
+  function showKey(n) {
+    vAt = wrap(n);
+    var key = vKeys[vAt], el = cur;
+    getImage(key).then(function (bmp) { if (vKeys[vAt] === key && cur === el) draw(el, bmp, false); }).catch(function () {});
+    paintThumbs();
+  }
+  // Draw photo n into the hidden canvas (photos are already loaded, so this is instant).
+  function prep(n) {
+    n = wrap(n);
+    if (nxtIdx === n) return Promise.resolve();
+    nxtIdx = n;
+    var key = vKeys[n], el = nxt;
+    return getImage(key).then(function (bmp) { if (nxtIdx === n && nxt === el) draw(el, bmp, false); }).catch(function () {});
+  }
+  function slideTo(dir, target, fromX) {
     if (sliding || vKeys.length < 2) return;
+    var n = wrap(target == null ? vAt + dir : target), W = frameW();
     sliding = true;
-    el.style.transition = "transform .18s ease, opacity .18s ease";
-    el.style.transform = "translateX(" + (-dir * 40) + "%)"; el.style.opacity = "0";
-    setTimeout(function () {
-      showKey(target == null ? vAt + dir : target);
-      el.style.transition = "none";
-      el.style.transform = "translateX(" + (dir * 40) + "%)";
-      void el.offsetWidth;
-      el.style.transition = "transform .24s ease, opacity .24s ease";
-      el.style.transform = ""; el.style.opacity = "";
-      sliding = false;
-    }, 180);
+    prep(n).then(function () {
+      place(cur, fromX || 0); place(nxt, dir * W + (fromX || 0));
+      void nxt.offsetWidth;
+      place(cur, -dir * W, true); place(nxt, 0, true);
+      setTimeout(function () {
+        var old = cur; cur = nxt; nxt = old;
+        nxtIdx = vAt; vAt = n;
+        hide(nxt);
+        paintThumbs();
+        sliding = false;
+      }, 350);
+    });
   }
   (function () {
-    var frame = $("v-frame"), el = $("viewer-canvas"), x0 = null, y0 = 0, dx = 0, lock = null;
+    var frame = $("v-frame"), x0 = null, y0 = 0, dx = 0, lock = null, dir = 0;
     frame.addEventListener("touchstart", function (e) {
-      if (e.touches.length > 1 || vKeys.length < 2) return;
-      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; lock = null;
+      if (e.touches.length > 1 || vKeys.length < 2 || sliding) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; lock = null; dir = 0;
     }, { passive: true });
     frame.addEventListener("touchmove", function (e) {
       if (x0 == null) return;
       var mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
       if (!lock && (Math.abs(mx) > 8 || Math.abs(my) > 8)) lock = Math.abs(mx) > Math.abs(my) ? "x" : "y";
-      if (lock === "x") { e.preventDefault(); dx = mx; el.style.transition = "none"; el.style.transform = "translateX(" + dx + "px)"; }
+      if (lock !== "x") return;
+      e.preventDefault();
+      dx = mx;
+      var d = mx < 0 ? 1 : -1;
+      if (d !== dir) { dir = d; prep(vAt + dir); }
+      place(cur, dx); place(nxt, dir * frameW() + dx); // the next photo follows your finger
     }, { passive: false });
     frame.addEventListener("touchend", function () {
       if (x0 == null) return;
       x0 = null;
-      if (lock === "x" && Math.abs(dx) > 45) slideTo(dx < 0 ? 1 : -1);
-      else { el.style.transition = "transform .2s ease"; el.style.transform = ""; }
+      if (lock !== "x") return;
+      if (Math.abs(dx) > Math.min(60, frameW() * 0.18)) slideTo(dir, null, dx);
+      else { place(cur, 0, true); place(nxt, dir * frameW(), true); }
     });
     frame.addEventListener("click", function (e) {
       var g = e.target.closest("[data-go]"); if (g) slideTo(+g.getAttribute("data-go"));
@@ -559,5 +593,75 @@
   }
   boot();
 
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(function () {});
+  /* ---------- Staying fresh ----------
+     Pull down at the top to refresh. The collection also refreshes by itself when
+     you come back to the app, and a new version of the app loads on its own. */
+  var lastLoad = Date.now(), refreshing = false;
+  async function refreshCatalog() {
+    if (refreshing || $("s-app").hidden) return;
+    refreshing = true;
+    try {
+      var r = await api("/api/catalog");
+      if (r.status === 401) return boot(true);
+      if (r.status !== 200) return;
+      me = r.data.me; items = r.data.items || [];
+      if (current) {
+        var fresh = items.filter(function (i) { return i.id === current.id; })[0];
+        if (fresh) current = fresh;
+      }
+      render(buildChips(activeChip()));
+      lastLoad = Date.now();
+    } finally { refreshing = false; }
+  }
+
+  (function pullToRefresh() {
+    var bar = $("ptr"), y0 = null, pull = 0, MAX = 110, GO = 70;
+    function set(px, label) {
+      bar.style.transform = "translate3d(-50%," + (px - 50) + "px,0)";
+      bar.style.opacity = Math.min(1, px / GO);
+      if (label) $("ptr-text").textContent = label;
+    }
+    document.addEventListener("touchstart", function (e) {
+      if ($("s-app").hidden || $("viewer").open || window.scrollY > 0 || e.touches.length > 1) { y0 = null; return; }
+      y0 = e.touches[0].clientY; pull = 0;
+      bar.style.transition = "none";
+    }, { passive: true });
+    document.addEventListener("touchmove", function (e) {
+      if (y0 == null) return;
+      var d = e.touches[0].clientY - y0;
+      if (d <= 0 || window.scrollY > 0) { pull = 0; set(0); return; }
+      pull = Math.min(MAX, d * 0.5);
+      set(pull, pull >= GO ? "Release to refresh" : "Pull to refresh");
+    }, { passive: true });
+    document.addEventListener("touchend", async function () {
+      if (y0 == null) return;
+      y0 = null;
+      bar.style.transition = "transform .25s ease, opacity .25s ease";
+      if (pull < GO) { set(0); return; }
+      set(GO, "Refreshing…"); bar.classList.add("is-busy");
+      var t = Date.now();
+      await refreshCatalog().catch(function () {});
+      if (swReg) swReg.update().catch(function () {});
+      setTimeout(function () { bar.classList.remove("is-busy"); set(0); }, Math.max(0, 500 - (Date.now() - t)));
+    });
+  })();
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState !== "visible") return;
+    if (swReg) swReg.update().catch(function () {});
+    if (Date.now() - lastLoad > 60000) refreshCatalog().catch(function () {});
+  });
+
+  var swReg = null;
+  if ("serviceWorker" in navigator) {
+    var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+    navigator.serviceWorker.register("/sw.js").then(function (reg) { swReg = reg; }).catch(function () {});
+    // A new version took over: reload once, but never in the middle of a reservation.
+    navigator.serviceWorker.addEventListener("controllerchange", function () {
+      if (!hadController || reloaded) { hadController = true; return; }
+      reloaded = true;
+      if ($("viewer").open) { $("viewer").addEventListener("close", function () { location.reload(); }, { once: true }); }
+      else location.reload();
+    });
+  }
 })();

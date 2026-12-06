@@ -13,6 +13,10 @@
       Add  featured: true  to show a piece in the "Just arrived" strip at the top.
    3. Commit / upload. The site updates in about a minute.
 
+   PIECES ADDED THROUGH THE MARDA BOT appear on the site by themselves, after
+   the VIP head start, without a price. Add "| club" to a caption, or send
+   /club 12 to the bot, to keep a piece in Marda Club only.
+
    Items with no photo show an elegant gold placeholder.
    There are deliberately NO prices anywhere on this site.
    ===================================================================== */
@@ -27,6 +31,7 @@ window.MARDA_SITE = {
   address: "Mulugeta Zeleke Building, Ground Floor",
   area: "Megenagna, Addis Ababa",
   mapQuery: "Mulugeta Zeleke Building, Megenagna, Addis Ababa",
+  clubApi: "https://marda-club.cookumber.workers.dev", // pieces added through the Marda bot show up here automatically (never with a price)
   membersUrl: "https://marda-club.cookumber.workers.dev/", // Marda Club. Switch to "https://club.mardajewelry.com/" once that address works.
   hours: ""                         // e.g. "Mon – Sat · 9:00 AM – 8:00 PM". Leave "" to hide.
 };
@@ -37,6 +42,7 @@ window.MARDA_CATEGORIES = [
     name: "Fashion Jewelry",
     tagline: "Gold-tone statement pieces for every outfit and occasion.",
     icon: "earring",
+    aliases: ["fashion", "imitation", "gold", "earring", "necklace", "bracelet", "pendant", "hoop"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Woven Crescent Hoops", note: "Chunky gold-tone basket-weave half hoops", featured: true,
         photos: ["imitation/woven-crescent-hoops-1.jpg", "imitation/woven-crescent-hoops-2.jpg", "imitation/woven-crescent-hoops-3.jpg", "imitation/woven-crescent-hoops-4.jpg", "imitation/woven-crescent-hoops-5.jpg"] },
@@ -63,6 +69,7 @@ window.MARDA_CATEGORIES = [
     name: "Silver Jewelry",
     tagline: "Necklaces, rings, bracelets and earrings in real silver.",
     icon: "ring",
+    aliases: ["silver", "925"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Necklaces" },
       { name: "Rings" },
@@ -75,6 +82,7 @@ window.MARDA_CATEGORIES = [
     name: "UV Umbrellas",
     tagline: "Sun-protective umbrellas that look as good as they work.",
     icon: "umbrella",
+    aliases: ["umbrella"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Three-Fold LED Umbrella", note: "Automatic, double-rib frame with built-in LED" },
       { name: "Wood-Handle Automatic Umbrella", note: "Folding, windproof 8-rib frame with a J-hook handle in wood or black", featured: true,
@@ -87,6 +95,7 @@ window.MARDA_CATEGORIES = [
     name: "Perfumes",
     tagline: "Signature scents to finish the look.",
     icon: "perfume",
+    aliases: ["perfume", "fragrance", "scent"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Floral" },
       { name: "Oriental & Oud" },
@@ -98,6 +107,7 @@ window.MARDA_CATEGORIES = [
     name: "Beauty & Care",
     tagline: "Mascara, concealer and little beauty helpers.",
     icon: "mascara",
+    aliases: ["mascara", "makeup", "make-up", "beauty", "concealer", "lip"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Mascara" },
       { name: "PRO.conceal HD Concealer", note: "High-definition liquid concealer & colour corrector in many shades, 10 g", featured: true,
@@ -112,6 +122,7 @@ window.MARDA_CATEGORIES = [
     name: "Scarves",
     tagline: "Soft, elegant scarves in every season's colors.",
     icon: "scarf",
+    aliases: ["scarf", "scarves", "shawl"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Silk-feel Scarves" },
       { name: "Everyday Scarves" }
@@ -122,6 +133,7 @@ window.MARDA_CATEGORIES = [
     name: "Bandanas",
     tagline: "Playful prints for hair, neck or bag.",
     icon: "bandana",
+    aliases: ["bandana"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Printed Bandanas" },
       { name: "Solid Bandanas" }
@@ -132,6 +144,7 @@ window.MARDA_CATEGORIES = [
     name: "Girly Accessories",
     tagline: "Hair clips, little gifts and everything in between.",
     icon: "bow",
+    aliases: ["accessor", "keychain", "bag", "hair"],   // words in a bot caption category that put a piece here
     items: [
       { name: "Pom-Pom Buddy Keychains", note: "Fluffy bag charms with googly eyes and little legs, in lots of colors", featured: true,
         photos: ["accessories/pom-pom-buddy-keychain-1.jpg", "accessories/pom-pom-buddy-keychain-2.jpg", "accessories/pom-pom-buddy-keychain-3.jpg"] },

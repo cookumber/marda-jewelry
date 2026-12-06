@@ -1,5 +1,5 @@
 // Caches only the app shell so it opens fast. Photos and the collection are never cached.
-const V = "marda-club-v8";
+const V = "marda-club-v10";
 const SHELL = ["/", "/app.css", "/app.js", "/img/logo.png", "/img/monogram.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {

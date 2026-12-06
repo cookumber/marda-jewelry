@@ -32,8 +32,10 @@
     return item.photo ? [item.photo] : [];
   }
 
+  // Photos from the Marda bot come from the club server as full addresses.
+  function srcOf(p) { return /^https?:/.test(p) ? p : "assets/img/products/" + p; }
   function img(src, alt, eager) {
-    return '<img src="assets/img/products/' + esc(src) + '" alt="' + esc(alt) + '" ' + (eager ? "" : 'loading="lazy" ') + 'decoding="async">';
+    return '<img src="' + esc(srcOf(src)) + '" alt="' + esc(alt) + '" ' + (eager ? "" : 'loading="lazy" ') + 'decoding="async">';
   }
 
   // A small Marda monogram sits on every product photo.
@@ -93,43 +95,11 @@
 
   document.getElementById("year").textContent = new Date().getFullYear();
 
-  /* ---------- Category cards ---------- */
   var catsEl = document.getElementById("cats");
-  catsEl.innerHTML = CATS.map(function (c) {
-    var cover = c.items.filter(function (i) { return pics(i).length; })[0];
-    return '<a class="cat" role="listitem" href="#gallery" data-filter="' + esc(c.id) + '">' +
-      '<div class="cat__media">' + media(c, cover) + '</div>' +
-      '<div class="cat__body"><h3>' + esc(c.name) + '</h3><p>' + esc(c.tagline) + '</p></div>' +
-      '</a>';
-  }).join("");
-
-  /* ---------- Gallery ---------- */
   var chipsEl = document.getElementById("chips");
   var gridEl = document.getElementById("grid");
-  var all = [];
-  CATS.forEach(function (c) {
-    c.items.forEach(function (it) { all.push({ cat: c, item: it }); });
-  });
-  // Pieces with photos first, keeping the order from products.js otherwise
-  all = all.filter(function (x) { return pics(x.item).length; })
-    .concat(all.filter(function (x) { return !pics(x.item).length; }));
-
-  /* ---------- Just arrived strip ---------- */
-  var featured = all.filter(function (x) { return x.item.featured && pics(x.item).length; });
   var featEl = document.getElementById("featured");
-  if (featEl && featured.length) {
-    featEl.querySelector(".strip").innerHTML = featured.map(function (x) {
-      return '<button type="button" class="strip__item" data-idx="' + all.indexOf(x) + '">' +
-        media(x.cat, x.item) +
-        '<span class="strip__cap"><span class="piece__cat">' + esc(x.cat.name) + '</span>' + esc(x.item.name) + '</span></button>';
-    }).join("");
-    featEl.hidden = false;
-  }
-
-  chipsEl.innerHTML = '<button type="button" class="chip is-active" role="tab" aria-selected="true" data-chip="all">All</button>' +
-    CATS.map(function (c) {
-      return '<button type="button" class="chip" role="tab" aria-selected="false" data-chip="' + esc(c.id) + '">' + esc(c.name) + '</button>';
-    }).join("");
+  var all = [];
 
   function render(filter) {
     var list = filter === "all" ? all : all.filter(function (x) { return x.cat.id === filter; });
@@ -151,7 +121,75 @@
       }
     });
   }
-  render("all");
+
+  function build() {
+    /* ---------- Category cards ---------- */
+    catsEl.innerHTML = CATS.map(function (c) {
+      var cover = c.items.filter(function (i) { return pics(i).length; })[0];
+      return '<a class="cat" role="listitem" href="#gallery" data-filter="' + esc(c.id) + '">' +
+        '<div class="cat__media">' + media(c, cover) + '</div>' +
+        '<div class="cat__body"><h3>' + esc(c.name) + '</h3><p>' + esc(c.tagline) + '</p></div>' +
+        '</a>';
+    }).join("");
+
+    /* ---------- Gallery ---------- */
+    all = [];
+    CATS.forEach(function (c) {
+      c.items.forEach(function (it) { all.push({ cat: c, item: it }); });
+    });
+    // Pieces with photos first, keeping the order from products.js otherwise
+    all = all.filter(function (x) { return pics(x.item).length; })
+      .concat(all.filter(function (x) { return !pics(x.item).length; }));
+
+    /* ---------- Just arrived strip ---------- */
+    var featured = all.filter(function (x) { return x.item.featured && pics(x.item).length; });
+    if (featEl && featured.length) {
+      featEl.querySelector(".strip").innerHTML = featured.map(function (x) {
+        return '<button type="button" class="strip__item" data-idx="' + all.indexOf(x) + '">' +
+          media(x.cat, x.item) +
+          '<span class="strip__cap"><span class="piece__cat">' + esc(x.cat.name) + '</span>' + esc(x.item.name) + '</span></button>';
+      }).join("");
+      featEl.hidden = false;
+    }
+
+    chipsEl.innerHTML = '<button type="button" class="chip is-active" role="tab" aria-selected="true" data-chip="all">All</button>' +
+      CATS.map(function (c) {
+        return '<button type="button" class="chip" role="tab" aria-selected="false" data-chip="' + esc(c.id) + '">' + esc(c.name) + '</button>';
+      }).join("");
+
+    render("all");
+  }
+  build();
+
+  /* ---------- New pieces from the Marda bot ----------
+     Pieces Aman adds through the bot appear here automatically (after the VIP
+     head start), never with a price. Pieces listed in products.js stay as they are. */
+  var CLUB_API = (SITE.clubApi || "").replace(/\/$/, "");
+  function catFor(name) {
+    var n = String(name || "").toLowerCase();
+    var hit = CATS.filter(function (c) {
+      var cn = c.name.toLowerCase(), id = c.id.toLowerCase().replace(/s$/, "");
+      return n && (n.indexOf(id) >= 0 || cn.indexOf(n) >= 0 || n.indexOf(cn) >= 0 || (c.aliases || []).some(function (a) { return n.indexOf(a) >= 0; }));
+    })[0];
+    return hit || CATS.filter(function (c) { return c.id === "accessories"; })[0] || CATS[0];
+  }
+  if (CLUB_API && window.fetch) {
+    fetch(CLUB_API + "/api/public/catalog").then(function (r) { return r.ok ? r.json() : { items: [] }; }).then(function (d) {
+      var items = (d && d.items) || [];
+      if (!items.length) return;
+      items.slice().reverse().forEach(function (p, i) {
+        var c = catFor(p.category);
+        c.items.unshift({
+          name: p.name, note: p.note,
+          photos: p.photos.map(function (k) { return CLUB_API + "/api/public/photo/" + encodeURIComponent(k); }),
+          featured: i >= items.length - 8 // the newest pieces go in "Just arrived"
+        });
+      });
+      var open = chipsEl.querySelector(".is-active");
+      build();
+      if (open) render(open.getAttribute("data-chip"));
+    }).catch(function () {});
+  }
 
   chipsEl.addEventListener("click", function (e) {
     var b = e.target.closest("[data-chip]");
@@ -172,14 +210,21 @@
     shown = p; at = 0;
     var many = p.length > 1;
     document.getElementById("viewer-media").innerHTML = '<div class="viewer__main">' +
-      '<div class="viewer__slide">' + media(x.cat, x.item, true) + '</div>' +
+      (p.length ? '<div class="viewer__slide">' + img(p[0], x.item.name, true) + '</div>' +
+        (many ? '<div class="viewer__slide" aria-hidden="true" style="transform:translate3d(300%,0,0)">' + img(p[1], "", true) + '</div>' : '') + MARK
+        : '<div class="viewer__slide">' + media(x.cat, x.item, true) + '</div>') +
       (many ? '<button type="button" class="viewer__arrow viewer__arrow--prev" data-go="-1" aria-label="Previous photo">‹</button>' +
         '<button type="button" class="viewer__arrow viewer__arrow--next" data-go="1" aria-label="Next photo">›</button>' +
         '<span class="viewer__pos">1 / ' + p.length + '</span>' : '') + '</div>' +
       (many ? '<div class="viewer__thumbs">' + p.map(function (src, i) {
         return '<button type="button" class="viewer__thumb' + (i ? '' : ' is-active') + '" data-i="' + i + '" aria-label="Photo ' + (i + 1) + '">' + img(src, "", true) + '</button>';
       }).join("") + '</div>' : '');
-    if (many) swipe(document.querySelector("#viewer-media .viewer__main"));
+    if (many) {
+      var slides = document.querySelectorAll("#viewer-media .viewer__slide");
+      cur = slides[0]; nxt = slides[1]; nxtIdx = 1; sliding = false;
+      p.forEach(function (src) { new Image().src = srcOf(src); }); // load them all now
+      swipe(document.querySelector("#viewer-media .viewer__main"));
+    }
     document.getElementById("viewer-cat").textContent = x.cat.name;
     document.getElementById("viewer-title").textContent = x.item.name;
     document.getElementById("viewer-note").textContent = x.item.note || x.cat.tagline;
@@ -188,49 +233,68 @@
   gridEl.addEventListener("click", openViewer);
   if (featEl) featEl.addEventListener("click", openViewer);
   /* Photo gallery: swipe left/right (loops from the last photo back to the first),
-     arrows on computers, keyboard arrows, and the thumbnails underneath. */
-  var shown = [], at = 0, sliding = false;
-  function showPhoto(i) {
-    at = (i + shown.length) % shown.length;
-    var main = document.querySelector("#viewer-media .viewer__slide img:not(.mark)");
-    if (main) main.src = "assets/img/products/" + shown[at];
+     arrows on computers, keyboard arrows, and the thumbnails underneath.
+     Two slides sit side by side: the next photo is loaded into the hidden one
+     first, then both move together, so there is never a blank frame. */
+  var shown = [], at = 0, sliding = false, cur = null, nxt = null, nxtIdx = -1;
+  var EASE = "transform .34s cubic-bezier(.22,.61,.36,1)";
+  function place(el, x, anim) { el.style.transition = anim ? EASE : "none"; el.style.transform = "translate3d(" + x + "px,0,0)"; }
+  function hide(el) { el.style.transition = "none"; el.style.transform = "translate3d(300%,0,0)"; }
+  function frameW() { var f = document.querySelector("#viewer-media .viewer__main"); return f ? f.clientWidth || 1 : 1; }
+  function wrap(n) { return (n + shown.length) % shown.length; }
+  function paint() {
     $all(".viewer__thumb").forEach(function (b) { b.classList.toggle("is-active", +b.getAttribute("data-i") === at); });
     var pos = document.querySelector("#viewer-media .viewer__pos");
     if (pos) pos.textContent = (at + 1) + " / " + shown.length;
   }
-  function slideTo(dir, target) {
-    var el = document.querySelector("#viewer-media .viewer__slide");
-    if (!el || sliding || shown.length < 2) return;
+  function prep(n) {
+    n = wrap(n);
+    var im = nxt.querySelector("img");
+    if (nxtIdx !== n) { nxtIdx = n; im.src = srcOf(shown[n]); }
+    var ready = im.decode ? im.decode() : Promise.resolve();
+    return ready.catch(function () {});
+  }
+  function slideTo(dir, target, fromX) {
+    if (!cur || sliding || shown.length < 2) return;
+    var n = wrap(target == null ? at + dir : target), W = frameW();
     sliding = true;
-    el.style.transition = "transform .18s ease, opacity .18s ease";
-    el.style.transform = "translateX(" + (-dir * 40) + "%)"; el.style.opacity = "0";
-    setTimeout(function () {
-      showPhoto(target == null ? at + dir : target);
-      el.style.transition = "none";
-      el.style.transform = "translateX(" + (dir * 40) + "%)";
-      void el.offsetWidth;
-      el.style.transition = "transform .24s ease, opacity .24s ease";
-      el.style.transform = ""; el.style.opacity = "";
-      sliding = false;
-    }, 180);
+    prep(n).then(function () {
+      place(cur, fromX || 0); place(nxt, dir * W + (fromX || 0));
+      void nxt.offsetWidth;
+      place(cur, -dir * W, true); place(nxt, 0, true);
+      setTimeout(function () {
+        var old = cur; cur = nxt; nxt = old;
+        cur.removeAttribute("aria-hidden"); nxt.setAttribute("aria-hidden", "true");
+        nxtIdx = at; at = n;
+        hide(nxt);
+        paint();
+        sliding = false;
+      }, 350);
+    });
   }
   function swipe(frame) {
-    var el = frame.querySelector(".viewer__slide"), x0 = null, y0 = 0, dx = 0, lock = null;
+    var x0 = null, y0 = 0, dx = 0, lock = null, dir = 0;
     frame.addEventListener("touchstart", function (e) {
-      if (e.touches.length > 1) return;
-      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; lock = null;
+      if (e.touches.length > 1 || sliding) return;
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; lock = null; dir = 0;
     }, { passive: true });
     frame.addEventListener("touchmove", function (e) {
       if (x0 == null) return;
       var mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
       if (!lock && (Math.abs(mx) > 8 || Math.abs(my) > 8)) lock = Math.abs(mx) > Math.abs(my) ? "x" : "y";
-      if (lock === "x") { e.preventDefault(); dx = mx; el.style.transition = "none"; el.style.transform = "translateX(" + dx + "px)"; }
+      if (lock !== "x") return;
+      e.preventDefault();
+      dx = mx;
+      var d = mx < 0 ? 1 : -1;
+      if (d !== dir) { dir = d; prep(at + dir); }
+      place(cur, dx); place(nxt, dir * frameW() + dx); // the next photo follows your finger
     }, { passive: false });
     frame.addEventListener("touchend", function () {
       if (x0 == null) return;
       x0 = null;
-      if (lock === "x" && Math.abs(dx) > 45) slideTo(dx < 0 ? 1 : -1);
-      else { el.style.transition = "transform .2s ease"; el.style.transform = ""; }
+      if (lock !== "x") return;
+      if (Math.abs(dx) > Math.min(60, frameW() * 0.18)) slideTo(dir, null, dx);
+      else { place(cur, 0, true); place(nxt, dir * frameW(), true); }
     });
   }
   document.getElementById("viewer-media").addEventListener("click", function (e) {
