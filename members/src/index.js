@@ -601,12 +601,25 @@ async function onMessage(m, env) {
   }
 
   /* Manager commands */
+  // A manager in the middle of an edit: their next reply (or photo) is the new value.
+  const editing = await editState(env, m.from.id);
+  if (editing && text === "/cancel") { await setEditState(env, m.from.id, null); return tg(env, "sendMessage", { chat_id: chat, text: "Cancelled." }); }
+  if (editing && m.photo && editing.field.startsWith("photos")) {
+    // After an album, only more photos of that same album belong to the edit.
+    if (!editing.media_group || editing.media_group === String(m.media_group_id)) return editPhoto(m, env, editing);
+    await setEditState(env, m.from.id, null);
+  }
+  if (editing && text && !text.startsWith("/") && !editing.field.startsWith("photos")) return editValue(m, env, editing);
+  if (editing && text && !text.startsWith("/") && editing.field.startsWith("photos") && !editing.media_group) {
+    return tg(env, "sendMessage", { chat_id: chat, text: "Send the photo(s) now, or /cancel." });
+  }
   if (m.photo) return addProduct(m, env);
+  if ((mm = text.match(/^\/edit(?:\s+#?(\d+))?/))) return mm[1] ? sendEditMenu(env, chat, +mm[1]) : sendEditPicker(env, chat);
   if (text === "/help") {
     return tg(env, "sendMessage", { chat_id: chat, text:
       "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n" +
       `New pieces show to VIPs first and to everyone ${earlyHours(env)}h later, and then on mardajewelry.com too (never with a price). Add | now to show one to everyone straight away, or | club to keep it off the website.\n\n` +
-      "/stats  this week's sales dashboard\n/price 12 1200  change the price of #12\n/rename 12 New name  rename #12\n/cat 12 Silver  change its category\n/note 12 925 silver  add a short description\n/site 12  show #12 on mardajewelry.com too (no price)\n/club 12  keep #12 in Marda Club only\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      "/edit  pick a piece and change anything with buttons\n/stats  this week's sales dashboard\n/price 12 1200  change the price of #12\n/rename 12 New name  rename #12\n/cat 12 Silver  change its category\n/note 12 925 silver  add a short description\n/site 12  show #12 on mardajewelry.com too (no price)\n/club 12  keep #12 in Marda Club only\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
       (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
   if (text === "/stats") return stats(chat, env);
@@ -616,7 +629,7 @@ async function onMessage(m, env) {
     await ensureClubTables(env);
     const t = now();
     const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at, on_site FROM products ORDER BY id DESC LIMIT 30").all();
-    return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.min_tier !== "vip" && !r.on_site ? " · club only" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
+    return tg(env, "sendMessage", { chat_id: chat, text: results.length ? results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.min_tier !== "vip" && !r.on_site ? " · club only" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") + "\n\nSend /edit to change a piece." : "No pieces yet." });
   }
   /* Edit a piece: /price 12 1200 · /rename 12 New name · /cat 12 Silver · /note 12 925 silver */
   if ((mm = text.match(/^\/(price|rename|name|cat|category|note)(?:@\w+)?\s+#?(\d+)\s*([\s\S]*)$/i))) {
@@ -756,7 +769,8 @@ async function addProduct(m, env) {
     (onSite ? `\nOn mardajewelry.com (no price) ${early ? "from " + fmtTime(publicAt) : "now"}. /club ${r.id} keeps it off the website.`
       : vip ? "" : `\nMarda Club only, not on the website. /site ${r.id} adds it.`);
   if (group) await env.DB.prepare("INSERT OR REPLACE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, r.id).run();
-  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${group ? " with all album photos" : ""} ✦\n${drop}` });
+  return tg(env, "sendMessage", { chat_id: m.chat.id, text: `Added #${r.id} ${rest[0]} · ${stock} in stock${group ? " with all album photos" : ""} ✦\n${drop}`,
+    reply_markup: { inline_keyboard: [[{ text: "✏️ Edit this piece", callback_data: `e:${r.id}:menu` }]] } });
 }
 
 /* ---------------- Reservations ----------------
@@ -915,6 +929,8 @@ async function onButton(q, env) {
   const by = q.from.first_name || "A manager";
   // Let the other managers know what was done, so nobody handles it twice.
   const tellOthers = (msg) => notifyAdmins(env, { text: `${by}: ${msg}` }, q.from.id);
+
+  if (kind === "e") return onEditButton(q, env, +id, action);
 
   if (kind === "u") {
     const u = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(+id).first();
@@ -1084,4 +1100,162 @@ async function publicPhoto(req, key, env) {
   const res = new Response(data, { headers: { ...cors, "content-type": "image/jpeg", "cache-control": "public, max-age=3600" } });
   await cache.put(req.url, res.clone());
   return res;
+}
+
+/* ---------------- Edit a piece with buttons ----------------
+   /edit (or ✏️ under "Added #12") → menu → tap what to change → reply with the new value. */
+
+async function editState(env, tgId) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS edit_state (tg_id INTEGER PRIMARY KEY, product_id INTEGER, field TEXT, media_group TEXT, created_at INTEGER)").run();
+  const st = await env.DB.prepare("SELECT * FROM edit_state WHERE tg_id = ?").bind(tgId).first();
+  if (st && st.created_at < now() - 600) { await setEditState(env, tgId, null); return null; } // forgotten after 10 minutes
+  return st;
+}
+async function setEditState(env, tgId, st) {
+  if (!st) return env.DB.prepare("DELETE FROM edit_state WHERE tg_id = ?").bind(tgId).run();
+  await env.DB.prepare("INSERT OR REPLACE INTO edit_state (tg_id, product_id, field, media_group, created_at) VALUES (?, ?, ?, ?, ?)")
+    .bind(tgId, st.product_id, st.field, st.media_group || null, now()).run();
+}
+
+async function sendEditPicker(env, chat) {
+  const { results } = await env.DB.prepare("SELECT id, name FROM products ORDER BY id DESC LIMIT 12").all();
+  if (!results.length) return tg(env, "sendMessage", { chat_id: chat, text: "No pieces yet." });
+  const rows = [];
+  for (let i = 0; i < results.length; i += 2) {
+    rows.push(results.slice(i, i + 2).map((r) => ({ text: `#${r.id} ${r.name}`.slice(0, 40), callback_data: `e:${r.id}:menu` })));
+  }
+  return tg(env, "sendMessage", { chat_id: chat, text: "Which piece? (Older pieces: /edit 12)", reply_markup: { inline_keyboard: rows } });
+}
+
+async function editMenu(env, id) {
+  await ensureClubTables(env);
+  const p = await env.DB.prepare("SELECT * FROM products WHERE id = ?").bind(id).first();
+  if (!p) return null;
+  const avail = (await availability(env))[id] ?? 0;
+  const { n: extra } = await env.DB.prepare(
+    "SELECT COUNT(*) n FROM album_photos ap JOIN product_albums pa ON pa.media_group = ap.media_group WHERE pa.product_id = ? AND ap.photo_key != ?"
+  ).bind(id, p.photo_key || "").first();
+  const where = p.min_tier === "vip" ? "VIP only" : p.on_site ? "Club + website" : "Club only";
+  const text = `✏️ #${p.id} ${p.name}\n` +
+    `Category: ${p.category || "–"}\nPrice: ${p.price || "–"}\nDescription: ${p.note || "–"}\n` +
+    `Stock: ${p.stock} (${avail} free) · Photos: ${1 + extra}\n${where}${p.hidden ? " · HIDDEN" : ""}\n\nWhat do you want to change?`;
+  const b = (t, a) => ({ text: t, callback_data: `e:${id}:${a}` });
+  const reply_markup = { inline_keyboard: [
+    [b("💰 Price", "price"), b("✏️ Name", "name")],
+    [b("🏷 Category", "category"), b("📝 Description", "note")],
+    [b("📦 Stock", "stock"), b("🖼 Photos", "photos")],
+    [b(p.hidden ? "👁 Show again" : "🙈 Hide", "hide"), ...(p.min_tier === "vip" ? [] : [b(p.on_site ? "🌐 Take off website" : "🌐 Put on website", "site")])],
+    [b("✅ Done", "done")],
+  ] };
+  return { text, reply_markup };
+}
+
+async function sendEditMenu(env, chat, id) {
+  const m = await editMenu(env, id);
+  if (!m) return tg(env, "sendMessage", { chat_id: chat, text: `No piece #${id}. Send /edit to pick one.` });
+  return tg(env, "sendMessage", { chat_id: chat, ...m });
+}
+
+const ASK = {
+  price: "Send the new price, e.g. 1200 (or \"none\" to remove it). Only members see prices.",
+  name: "Send the new name.",
+  category: "Send the new category, e.g. Fashion Jewelry, Silver, Umbrellas, Perfume, Mascara, Scarves, Bandanas.",
+  note: "Send a short description (size, material…), or \"none\" to remove it.",
+  stock: "How many are in stock now? Send a number.",
+  photos_replace: "Send the new photo, or several together as an album. They replace the current photos.",
+  photos_add: "Send the photos to add (one or several together).",
+};
+
+async function onEditButton(q, env, id, action) {
+  const chat = q.message.chat.id, msgId = q.message.message_id;
+  const ack = (text) => tg(env, "answerCallbackQuery", { callback_query_id: q.id, ...(text ? { text } : {}) });
+  const refresh = async () => {
+    const m = await editMenu(env, id);
+    if (!m) return tg(env, "editMessageText", { chat_id: chat, message_id: msgId, text: `#${id} doesn't exist any more.` });
+    return tg(env, "editMessageText", { chat_id: chat, message_id: msgId, ...m });
+  };
+  await ensureClubTables(env);
+  if (action === "menu") {
+    await ack();
+    const m = await editMenu(env, id);
+    if (!m) return tg(env, "sendMessage", { chat_id: chat, text: `No piece #${id}.` });
+    return tg(env, "sendMessage", { chat_id: chat, ...m });
+  }
+  if (action === "done") {
+    await setEditState(env, q.from.id, null);
+    await ack("Saved");
+    const p = await env.DB.prepare("SELECT name FROM products WHERE id = ?").bind(id).first();
+    return tg(env, "editMessageText", { chat_id: chat, message_id: msgId, text: `✅ #${id} ${p ? p.name : ""} saved.` });
+  }
+  if (action === "hide" || action === "site") {
+    const col = action === "hide" ? "hidden" : "on_site";
+    await env.DB.prepare(`UPDATE products SET ${col} = 1 - ${col} WHERE id = ?`).bind(id).run();
+    await ack("Done");
+    return refresh();
+  }
+  if (action === "photos") {
+    await ack();
+    const b = (t, a) => ({ text: t, callback_data: `e:${id}:${a}` });
+    return tg(env, "editMessageReplyMarkup", { chat_id: chat, message_id: msgId, reply_markup: { inline_keyboard: [
+      [b("🔄 Replace all photos", "photos_replace"), b("➕ Add photos", "photos_add")],
+      [b("⬅️ Back", "back")],
+    ] } });
+  }
+  if (action === "back") { await ack(); return refresh(); }
+  if (ASK[action]) {
+    await setEditState(env, q.from.id, { product_id: id, field: action });
+    await ack();
+    return tg(env, "sendMessage", { chat_id: chat, text: `#${id}: ${ASK[action]}\n(/cancel to stop)`, reply_markup: { force_reply: true, input_field_placeholder: "New value" } });
+  }
+  return ack();
+}
+
+async function editValue(m, env, st) {
+  const chat = m.chat.id, id = st.product_id;
+  let val = String(m.text).trim().slice(0, 200);
+  const clear = /^(none|-|clear|remove)$/i.test(val);
+  if (st.field === "stock") {
+    if (!/^\d{1,5}$/.test(val)) return tg(env, "sendMessage", { chat_id: chat, text: "Please send just a number, e.g. 5 (or /cancel)." });
+    await env.DB.prepare("UPDATE products SET stock = ? WHERE id = ?").bind(+val, id).run();
+    await stockChanged(env, id);
+  } else {
+    if (st.field === "name" && clear) return tg(env, "sendMessage", { chat_id: chat, text: "A piece needs a name. Send the new name (or /cancel)." });
+    if (clear) val = "";
+    else if (st.field === "price" && /^\d[\d,.]*$/.test(val)) val = `${Number(val.replace(/,/g, "")).toLocaleString("en-US")} Birr`;
+    await env.DB.prepare(`UPDATE products SET ${{ price: "price", name: "name", category: "category", note: "note" }[st.field]} = ? WHERE id = ?`).bind(val, id).run();
+  }
+  await setEditState(env, m.from.id, null);
+  await tg(env, "sendMessage", { chat_id: chat, text: "Saved ✦" });
+  return sendEditMenu(env, chat, id);
+}
+
+/* Photos sent while editing replace or add to the piece's photos (albums work too).
+   Telegram delivers an album as separate messages that can arrive at the same time,
+   so everything here is keyed on the album id rather than on order. */
+async function editPhoto(m, env, st) {
+  const id = st.product_id, chat = m.chat.id;
+  const key = await savePhoto(m, env);
+  if (!key) return tg(env, "sendMessage", { chat_id: chat, text: "Couldn't read that photo, please try again." });
+  await ensureAlbumTables(env);
+  const group = m.media_group_id ? String(m.media_group_id) : `p${id}-${m.message_id}`;
+  const replacing = st.field === "photos_replace";
+  // Exactly one message of an album wins this insert: it starts the new set of photos.
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO product_albums (media_group, product_id) VALUES (?, ?)").bind(group, id).run();
+  const first = r.meta.changes === 1;
+  if (replacing && first) {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM product_albums WHERE product_id = ? AND media_group != ?").bind(id, group),
+      env.DB.prepare("UPDATE products SET photo_key = ? WHERE id = ?").bind(key, id),
+    ]);
+  }
+  await env.DB.prepare("INSERT INTO album_photos (media_group, photo_key, created_at) VALUES (?, ?, ?)").bind(group, key, now()).run();
+  if (m.media_group_id) {
+    // Stay in photo mode for the rest of this album only.
+    await setEditState(env, m.from.id, { product_id: id, field: st.field, media_group: group });
+    if (first) await tg(env, "sendMessage", { chat_id: chat, text: `${replacing ? "Photos replaced" : "Photos added"} for #${id} ✦ Send /edit ${id} to see it again.` });
+    return;
+  }
+  await setEditState(env, m.from.id, null);
+  await tg(env, "sendMessage", { chat_id: chat, text: `${replacing ? "Photo replaced" : "Photo added"} ✦` });
+  return sendEditMenu(env, chat, id);
 }
