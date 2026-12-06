@@ -101,7 +101,9 @@ Send `/stats` to the bot: last 7 days' reservations (paid with a Birr total, wai
 - When a new version of the club is deployed, the app picks it up the next time it is opened and reloads once (never while a piece is open).
 
 ### Editing a piece from the bot
-Use the piece's number from `/list`:
+Easiest: send `/edit` (or tap **✏️ Edit this piece** under the "Added #12" message), pick the piece, tap what to change (Price, Name, Category, Description, Stock, Photos, Hide/Show, website on/off) and reply with the new value. For photos you can **replace** them all or **add** more; send one photo or several together as an album. `/cancel` stops an edit.
+
+Or type it directly, with the piece's number from `/list`:
 - `/price 12 1200` changes the price (shown as "1,200 Birr", members only). `/price 12 none` removes it.
 - `/rename 12 Moon Pearl Set` renames it.
 - `/cat 12 Silver` changes the category. On the website, the category decides which section it appears in.
