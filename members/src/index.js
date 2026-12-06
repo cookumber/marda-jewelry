@@ -606,7 +606,7 @@ async function onMessage(m, env) {
     return tg(env, "sendMessage", { chat_id: chat, text:
       "Add a piece: send a photo (or an album of several photos) with a caption like\nWoven Hoops | Fashion Jewelry | 850 Birr | stock 5 | vip\n(price, stock and vip are optional; stock is 1 if left out; put the caption on one photo of an album)\n" +
       `New pieces show to VIPs first and to everyone ${earlyHours(env)}h later, and then on mardajewelry.com too (never with a price). Add | now to show one to everyone straight away, or | club to keep it off the website.\n\n` +
-      "/stats  this week's sales dashboard\n/site 12  show #12 on mardajewelry.com too (no price)\n/club 12  keep #12 in Marda Club only\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
+      "/stats  this week's sales dashboard\n/price 12 1200  change the price of #12\n/rename 12 New name  rename #12\n/cat 12 Silver  change its category\n/note 12 925 silver  add a short description\n/site 12  show #12 on mardajewelry.com too (no price)\n/club 12  keep #12 in Marda Club only\n/list  latest pieces with stock\n/stock 12 5  set piece #12 to 5 in stock\n/sold 12  one sold at the stand\n/reservations  open reservations\n/hide 12  hide piece #12\n/show 12  show it again\n/pending  people waiting\n/vip +2519...  make someone VIP" +
       (isOwner(env, m.from.id) ? "\n\nOwner only:\n/addadmin +2519...  add a manager\n/removeadmin +2519...  remove a manager\n/admins  list managers" : "") });
   }
   if (text === "/stats") return stats(chat, env);
@@ -617,6 +617,20 @@ async function onMessage(m, env) {
     const t = now();
     const { results } = await env.DB.prepare("SELECT id, name, price, min_tier, hidden, stock, public_at, on_site FROM products ORDER BY id DESC LIMIT 30").all();
     return tg(env, "sendMessage", { chat_id: chat, text: results.map((r) => `#${r.id} ${r.name}${r.price ? " · " + r.price : ""} · ${avail[r.id] ?? 0}/${r.stock} free${r.min_tier === "vip" ? " · VIP" : r.public_at > t ? " · VIP early until " + fmtTime(r.public_at) : ""}${r.min_tier !== "vip" && !r.on_site ? " · club only" : ""}${r.hidden ? " · hidden" : ""}`).join("\n") || "No pieces yet." });
+  }
+  /* Edit a piece: /price 12 1200 · /rename 12 New name · /cat 12 Silver · /note 12 925 silver */
+  if ((mm = text.match(/^\/(price|rename|name|cat|category|note)(?:@\w+)?\s+#?(\d+)\s*([\s\S]*)$/i))) {
+    const field = { price: "price", rename: "name", name: "name", cat: "category", category: "category", note: "note" }[mm[1].toLowerCase()];
+    let val = mm[3].trim().slice(0, 200);
+    if (field === "name" && !val) return tg(env, "sendMessage", { chat_id: chat, text: "Add the new name, e.g. /rename 12 Moon Pearl Set" });
+    if (field === "price" && /^\d[\d,.]*$/.test(val)) val = `${Number(val.replace(/,/g, "")).toLocaleString("en-US")} Birr`;
+    if (field === "price" && /^(none|-|clear)$/i.test(val)) val = "";
+    const p = await env.DB.prepare("SELECT name FROM products WHERE id = ?").bind(+mm[2]).first();
+    if (!p) return tg(env, "sendMessage", { chat_id: chat, text: `No piece #${mm[2]}. Send /list to see the numbers.` });
+    await env.DB.prepare(`UPDATE products SET ${field} = ? WHERE id = ?`).bind(val, +mm[2]).run();
+    const what = { price: "Price", name: "Name", category: "Category", note: "Description" }[field];
+    return tg(env, "sendMessage", { chat_id: chat, text: `#${mm[2]} ${field === "name" ? p.name + " →" : p.name + ":"} ${what} ${val ? "is now " + val : "removed"} ✦` +
+      (field === "price" ? "\nOnly members see prices. New reservations use the new price." : "") });
   }
   if ((mm = text.match(/^\/(site|club) (\d+)/))) {
     await ensureClubTables(env);

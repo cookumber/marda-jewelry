@@ -99,3 +99,12 @@ Send `/stats` to the bot: last 7 days' reservations (paid with a Birr total, wai
 - Pull down at the top of the collection to refresh it.
 - The collection also refreshes by itself when a member comes back to the app after a minute or more.
 - When a new version of the club is deployed, the app picks it up the next time it is opened and reloads once (never while a piece is open).
+
+### Editing a piece from the bot
+Use the piece's number from `/list`:
+- `/price 12 1200` changes the price (shown as "1,200 Birr", members only). `/price 12 none` removes it.
+- `/rename 12 Moon Pearl Set` renames it.
+- `/cat 12 Silver` changes the category. On the website, the category decides which section it appears in.
+- `/note 12 925 sterling silver` adds a short description.
+
+Changes show in the club right away and on the website within about 5 minutes. Reservations already made keep the amount they were made with.
